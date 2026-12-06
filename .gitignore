@@ -83,3 +83,4 @@ netatmo/daten/
 netatmo/config.ini
 netatmo/token.json
 .nas_abgleich.json
+.lauf.lock

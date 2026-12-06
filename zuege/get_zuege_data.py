@@ -12,7 +12,6 @@ Aufruf: get_zuege_data.py [--tage N] [--neu]   (--neu lädt auch bereits vorhand
 """
 import argparse
 import csv
-import datetime as dt
 import io
 import re
 import sys

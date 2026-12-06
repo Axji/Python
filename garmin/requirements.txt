@@ -1,0 +1,2 @@
+# Nur für garmin/ (eigene venv in garmin/.venv, weil garminconnect nicht als Ubuntu-Paket existiert)
+garminconnect

@@ -1,0 +1,11 @@
+# Kopieren nach config.ini und ausfüllen. config.ini ist in .gitignore und darf nie ins Repo.
+#
+# So kommst du zu den Werten:
+# 1. https://dev.netatmo.com -> "My apps" -> "Create": Name z.B. "Datenabruf", Rest beliebig.
+# 2. In der App: client ID und client secret hier eintragen.
+# 3. Unten in der App "Token generator": Scopes read_station und read_thermostat ankreuzen, "Generate Token".
+#    Den "Refresh Token" hier eintragen (nicht den Access Token). Nach dem ersten Lauf wird er in token.json verwaltet.
+[netatmo]
+client_id =
+client_secret =
+refresh_token =

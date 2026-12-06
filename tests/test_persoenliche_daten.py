@@ -1,5 +1,3 @@
-import os
-
 from persoenliche_daten import ablage
 
 

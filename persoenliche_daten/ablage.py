@@ -9,6 +9,7 @@ andere Grösse hat oder sich lokal seit der letzten Kopie geändert hat. Welche 
 verzögerten Schliessen neu). War das NAS einmal nicht erreichbar, holt der nächste Lauf alles nach.
 """
 import csv
+import fcntl
 import json
 import os
 import shutil
@@ -78,3 +79,15 @@ def nas_abgleich(lokal: Path, quelle: str) -> tuple[int, str]:
     finally:
         stand_datei.write_text(json.dumps(stand, indent=0), encoding="utf-8")
     return kopiert, ""
+
+
+def sperre(projekt: Path):
+    """Verhindert zwei gleichzeitige Läufe (z.B. Nachladen und täglicher Job). Gibt das offene Lock-File zurück
+    (bis zum Prozessende behalten) oder None, wenn schon ein Lauf aktiv ist."""
+    f = open(projekt / ".lauf.lock", "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.close()
+        return None
+    return f

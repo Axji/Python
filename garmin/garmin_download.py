@@ -26,13 +26,14 @@ import json
 import sys
 import time
 import zipfile
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from garminconnect import Garmin
+from garminconnect.exceptions import GarminConnectConnectionError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from persoenliche_daten.ablage import nas_abgleich, zusammenfuehren  # noqa: E402
+from persoenliche_daten.ablage import nas_abgleich, sperre, zusammenfuehren  # noqa: E402
 
 BASE_DIR = Path(__file__).resolve().parent
 DATEN = BASE_DIR / "daten"
@@ -40,6 +41,7 @@ TOKEN_DIR = BASE_DIR / ".tokens"
 START_TAGE = 30
 NACHLADE_TAGE = 3
 PAUSE_S = 1.0  # zwischen Abfragen, damit Garmin nicht drosselt
+SCHLAF_PAUSE = {"fehler": 0, "bis": None}  # Schlafabfrage aussetzen, wenn es keine Schlafdaten gibt
 
 TAGESWERTE = {  # Spalte: Feld in get_stats()
     "schritte": "totalSteps", "schrittziel": "dailyStepGoal", "distanz_m": "totalDistanceMeters",
@@ -91,8 +93,19 @@ def ms_zu_zeit(ms):
 def lade_tag(garmin: Garmin, tag: str) -> tuple[dict, dict | None]:
     stats = garmin.get_stats(tag) or {}
     time.sleep(PAUSE_S)
-    schlaf = garmin.get_sleep_data(tag) or {}
-    time.sleep(PAUSE_S)
+    schlaf = {}
+    if SCHLAF_PAUSE["bis"] is None or tag > SCHLAF_PAUSE["bis"]:
+        try:
+            schlaf = garmin.get_sleep_data(tag) or {}
+            SCHLAF_PAUSE["fehler"] = 0
+        except GarminConnectConnectionError:
+            # Garmin antwortet für Tage ohne Schlafaufzeichnung (z.B. alte Uhren) mit Fehler 500. Der Tag zählt trotzdem;
+            # nach 3 solchen Tagen in Folge wird Schlaf 30 Tage lang nicht mehr abgefragt (spart je 4 Wiederholungen).
+            SCHLAF_PAUSE["fehler"] += 1
+            if SCHLAF_PAUSE["fehler"] >= 3:
+                SCHLAF_PAUSE["bis"] = (date.fromisoformat(tag) + timedelta(days=30)).isoformat()
+                SCHLAF_PAUSE["fehler"] = 0
+        time.sleep(PAUSE_S)
     roh = DATEN / "roh" / tag[:4] / f"{tag}.json"
     roh.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps({"stats": stats, "schlaf": schlaf}, ensure_ascii=False, indent=1)
@@ -113,7 +126,7 @@ def lade_tag(garmin: Garmin, tag: str) -> tuple[dict, dict | None]:
 
 def lokal_ms_zu_zeit(ms):
     """Garmins *Local-Zeitstempel sind die lokale Uhrzeit, als wäre sie UTC: also als UTC lesen, ohne umzurechnen."""
-    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M") if ms else ""
+    return datetime.fromtimestamp(ms / 1000, tz=UTC).strftime("%Y-%m-%dT%H:%M") if ms else ""
 
 
 def lade_aktivitaeten(garmin: Garmin, von: str, bis: str) -> tuple[int, int]:
@@ -143,7 +156,9 @@ def lade_aktivitaeten(garmin: Garmin, von: str, bis: str) -> tuple[int, int]:
 
 def lade_gewicht(garmin: Garmin, von: str, bis: str) -> int:
     liste = (garmin.get_body_composition(von, bis) or {}).get("dateWeightList") or []
-    g = lambda v: round(v / 1000, 2) if v else None  # Gramm -> kg
+    def g(v):  # Gramm -> kg
+        return round(v / 1000, 2) if v else None
+
     zeilen = [{"zeit": ms_zu_zeit(w.get("date") or w.get("timestampGMT")), "gewicht_kg": g(w.get("weight")),
                "bmi": w.get("bmi"), "koerperfett_pct": w.get("bodyFat"), "wasser_pct": w.get("bodyWater"),
                "muskelmasse_kg": g(w.get("muscleMass")), "knochenmasse_kg": g(w.get("boneMass")),
@@ -155,6 +170,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--seit", help="ab diesem Datum laden (JJJJ-MM-TT)")
     args = ap.parse_args()
+    lock = sperre(BASE_DIR)
+    if lock is None:
+        print("Ein anderer Lauf ist noch aktiv (z.B. Nachladen), dieser Lauf wird übersprungen.")
+        return 0
 
     heute = date.today()
     if args.seit:
@@ -177,30 +196,42 @@ def main() -> int:
 
     fehler = []
     tage, naechte = [], []
+    neu_tage = neu_schlaf = geladen = in_folge = 0
     tag = start
     while tag <= bis:
         try:
             t, n = lade_tag(garmin, tag.isoformat())
             tage.append(t)
+            geladen += 1
+            in_folge = 0
             if n:
                 naechte.append(n)
         except Exception as e:
             fehler.append(f"{tag}: {type(e).__name__}: {e}")
-            if len(fehler) >= 5:
-                fehler.append("Abbruch nach 5 Fehlern")
+            in_folge += 1
+            if in_folge >= 5:
+                fehler.append("Abbruch nach 5 Fehlern in Folge")
                 break
         tag += timedelta(days=1)
-    neu_tage = speichere_monatlich(DATEN / "tageswerte", tage, "datum")
-    neu_schlaf = speichere_monatlich(DATEN / "schlaf", naechte, "datum")
-    print(f"Tageswerte {start}..{bis}: {len(tage)} Tage geladen, {neu_tage} neu/geändert; Schlaf: {neu_schlaf} neu/geändert")
+        if tag.day == 1 or tag > bis:  # monatlich speichern, damit bei einem Abbruch nichts verloren geht
+            neu_tage += speichere_monatlich(DATEN / "tageswerte", tage, "datum")
+            neu_schlaf += speichere_monatlich(DATEN / "schlaf", naechte, "datum")
+            tage, naechte = [], []
+            if args.seit and tag.day == 1:
+                print(f"  {tag - timedelta(days=1):%Y-%m} gespeichert", flush=True)
+    neu_tage += speichere_monatlich(DATEN / "tageswerte", tage, "datum")
+    neu_schlaf += speichere_monatlich(DATEN / "schlaf", naechte, "datum")
+    print(f"Tageswerte {start}..{bis}: {geladen} Tage geladen, {neu_tage} neu/geändert; Schlaf: {neu_schlaf} neu/geändert")
 
-    for titel, fn in (("Aktivitäten", lambda: "%d neu/geändert, %d FIT-Datei(en) neu" % lade_aktivitaeten(
-                          garmin, start.isoformat(), heute.isoformat())),
-                      ("Gewicht", lambda: f"{lade_gewicht(garmin, start.isoformat(), heute.isoformat())} neu/geändert")):
-        try:
-            print(f"{titel}: {fn()}")
-        except Exception as e:
-            fehler.append(f"{titel}: {type(e).__name__}: {e}")
+    try:
+        neu_akt, neu_fit = lade_aktivitaeten(garmin, start.isoformat(), heute.isoformat())
+        print(f"Aktivitäten: {neu_akt} neu/geändert, {neu_fit} FIT-Datei(en) neu")
+    except Exception as e:
+        fehler.append(f"Aktivitäten: {type(e).__name__}: {e}")
+    try:
+        print(f"Gewicht: {lade_gewicht(garmin, start.isoformat(), heute.isoformat())} neu/geändert")
+    except Exception as e:
+        fehler.append(f"Gewicht: {type(e).__name__}: {e}")
 
     try:  # erneuerte Tokens sichern, damit die Anmeldung lange gültig bleibt
         garmin.client.dump(str(TOKEN_DIR))

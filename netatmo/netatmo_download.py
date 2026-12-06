@@ -32,7 +32,7 @@ from pathlib import Path
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from persoenliche_daten.ablage import nas_abgleich, zusammenfuehren  # noqa: E402
+from persoenliche_daten.ablage import nas_abgleich, sperre, zusammenfuehren  # noqa: E402
 
 BASE_DIR = Path(__file__).resolve().parent
 DATEN = BASE_DIR / "daten"
@@ -43,6 +43,7 @@ SKALA = "30min"
 SCHRITT = timedelta(minutes=30)
 START_TAGE = 30
 MAX_WERTE = 1024  # Grenze der API pro Abfrage
+NACHLADE_PAUSE_S = 8  # mit --seit: max. 450 Anfragen pro Stunde (Grenze von Netatmo: 500)
 
 # Messgrössen je Modultyp (Wetterstation) für getmeasure
 STATION_TYPEN = {
@@ -76,6 +77,7 @@ class Netatmo:
             raise NetatmoFehler("Kein refresh_token in config.ini oder token.json")
         self.access_token = None
         self.anfragen = 0
+        self.pause_s = 0.0  # beim Nachladen > 0, damit die Grenze von 500 Anfragen pro Stunde hält
 
     def anmelden(self):
         r = requests.post(f"{API}/oauth2/token", timeout=30, data={
@@ -91,6 +93,8 @@ class Netatmo:
 
     def get(self, pfad, **params):
         for versuch in range(3):
+            if self.anfragen and self.pause_s:
+                time.sleep(self.pause_s)
             self.anfragen += 1
             r = requests.get(f"{API}/api/{pfad}", params=params, timeout=60,
                              headers={"Authorization": f"Bearer {self.access_token}"})
@@ -138,6 +142,8 @@ def lade_reihe(api: Netatmo, ordner: Path, seit: datetime | None, abfrage) -> in
         werte, typen = abfrage(int(beginn.timestamp()), int(bis.timestamp()))
         if werte:
             neu += speichern(ordner, werte, typen)
+        if api.pause_s:
+            print(f"  {ordner.name}: bis {bis:%Y-%m-%d}", flush=True)
         beginn = bis
     return neu
 
@@ -147,6 +153,10 @@ def main() -> int:
     ap.add_argument("--seit", help="Verlauf ab diesem Datum laden (JJJJ-MM-TT)")
     ap.add_argument("--geraete", action="store_true", help="nur Geräte und Module anzeigen")
     args = ap.parse_args()
+    lock = sperre(BASE_DIR)
+    if lock is None:
+        print("Ein anderer Lauf ist noch aktiv (z.B. Nachladen), dieser Lauf wird übersprungen.")
+        return 0
     seit = datetime.fromisoformat(args.seit) if args.seit else None
 
     try:
@@ -201,6 +211,8 @@ def main() -> int:
             print(f"{bez:40} -> {ordner.relative_to(BASE_DIR)}")
         return 0
 
+    if seit:
+        api.pause_s = NACHLADE_PAUSE_S
     for bez, ordner, abfrage in reihen:
         try:
             neu = lade_reihe(api, ordner, seit, abfrage)

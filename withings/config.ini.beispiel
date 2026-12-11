@@ -1,0 +1,11 @@
+# Kopieren nach config.ini und ausfüllen. config.ini ist in .gitignore und darf nie ins Repo.
+#
+# So kommst du zu den Werten:
+# 1. https://developer.withings.com -> Developer Dashboard -> Public API -> neue Anwendung anlegen.
+#    Callback-URL: http://localhost:8080/callback (muss nicht erreichbar sein).
+# 2. Client ID und Client Secret hier eintragen.
+# 3. Einmalig python3 withings_freigabe.py ausführen: erzeugt token.json.
+[withings]
+client_id =
+client_secret =
+redirect_uri = http://localhost:8080/callback

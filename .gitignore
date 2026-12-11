@@ -76,11 +76,14 @@ dist/
 # Zug-Pünktlichkeit: heruntergeladene Ist-Daten (CSV pro Tag) und erzeugte Seite
 zuege/daten/
 
-# Persönliche Daten (Garmin, Netatmo) und Zugangsdaten: nie ins öffentliche Repo
+# Persönliche Daten (Garmin, Netatmo, Withings) und Zugangsdaten: nie ins öffentliche Repo
 garmin/daten/
 garmin/.tokens/
 netatmo/daten/
 netatmo/config.ini
 netatmo/token.json
+withings/daten/
+withings/config.ini
+withings/token.json
 .nas_abgleich.json
 .lauf.lock

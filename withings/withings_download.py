@@ -15,7 +15,9 @@ Aufruf:
   python3 withings/withings_download.py           neue und geänderte Messungen laden
   python3 withings/withings_download.py --alles   ganze Historie neu laden
 
-Exit-Code 0 = alles OK, 1 = Abruf oder NAS-Kopie fehlgeschlagen.
+Danach baut gewicht_report.py die Gewichtsseite für den lokalen Webserver (/var/www/monitoring/gewicht.html).
+
+Exit-Code 0 = alles OK, 1 = Abruf, Gewichtsseite oder NAS-Kopie fehlgeschlagen.
 """
 import argparse
 import configparser
@@ -158,6 +160,11 @@ def main() -> int:
         print(f"{len(gruppen)} Messungen abgerufen, {neu} neu oder geändert, {api.anfragen} API-Anfragen")
     except (WithingsFehler, requests.RequestException, ValueError, KeyError) as e:
         fehler.append(str(e))
+
+    if not fehler:
+        from gewicht_report import erstellen  # Gewichtsseite für den lokalen Webserver
+        if seite_fehler := erstellen():
+            fehler.append(seite_fehler)
 
     kopiert, nas_fehler = nas_abgleich(DATEN, "withings") if DATEN.exists() else (0, "")
     if nas_fehler:

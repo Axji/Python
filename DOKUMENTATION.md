@@ -74,6 +74,7 @@ uff.exe check .
 | `mandelbaum.py` | Mandelbrot-Generator mit Fenster | numpy, pillow |
 | `matrix_simulation.py` | 10×10-Matrix, jede Zelle zählt in einem eigenen Thread | – |
 | `game_of_life.py` | Conways Game of Life mit Fenster: Zeichnen mit der Maus, Start/Stop, Einzelschritt | pygame-ce |
+| `fussball.py` | Fussball von oben in Pixeloptik, 5 gegen 5, Schiessen, Passen und Kurven | pygame-ce |
 | `Bingo.py`, `JumpAndRun1.py` | Kleine Spiele | pygame-ce (JumpAndRun) |
 | `jumprun1/` | Jump-and-Run mit Pixeloptik, Schiessen und Plan (siehe `jumprun1/README.md`) | pygame-ce |
 | `sort.py`, `run.py`, `global_lib.py` | Sortieralgorithmen mit Zählern und Demo | – |
@@ -326,6 +327,7 @@ Monaten, provisorische Monate sind im Monatsdiagramm blasser. Tests: `tests/test
 | `mandelbaum.py` | Fenster mit Eingabefeldern für Ausschnitt und Iterationen. Berechnet Full HD mit numpy in rund 3 Sekunden, die Pixel sind quadratisch. |
 | `matrix_simulation.py` | 100 Threads zählen je eine Zelle von 0 bis 9 hoch. Start, Stop, Reset. Das Fenster wird nur im Hauptthread aktualisiert. |
 | `game_of_life.py` | Conways Game of Life (160 × 83 Zellen, das Fenster füllt einen FullHD-Monitor). Linke Maustaste halten setzt Zellen, rechte löscht sie, auch während die Simulation läuft. Leertaste: Start/Stop, `S` oder Pfeil rechts: genau ein Schritt, `C` löschen, `Z` Zufallsfeld, `T` Rand (Torus oder fest), `+`/`-` Tempo. Alle Funktionen gibt es auch als Knöpfe oben im Fenster. Aufruf: `python game_of_life.py`. |
+| `fussball.py` | Fussball von oben in Pixeloptik, ein Spieler gegen den Computer, 5 gegen 5 mit Torhütern, drei Minuten pro Spiel. Du bist Blau und spielst nach rechts. Laufen: Pfeile, WASD oder Stick/Steuerkreuz. Schuss: `X`, `J` oder Leertaste (Gamepad B/X). Pass: `C` oder `K` (Gamepad A/Y). Beide gehen in Blickrichtung, es gibt keine Zielhilfe, der Pass ist langsamer. Kurve: nach dem Schuss oder Pass den Knopf gedrückt halten und die Richtung seitlich bewegen, der Ball biegt etwa eine Sekunde lang ab. Wer den Ball hat, ist langsamer; der Ball bleibt am Fuss, und Anlaufen versucht ihn abzunehmen (Erfolg 50 %). Gesteuert wird immer der Blaue, der dem Ball am nächsten ist (Pfeil über dem Kopf), bei einem Pass der Empfänger. Regeln: nur Tore, der Ball prallt an den Linien ab, Anstoss für den, der das Tor kassiert hat. `P` Pause, `Enter` neues Spiel, `Esc` Ende. Alle Werte (Tempo, Schuss- und Passstärke, Kurve, Spieldauer) stehen als Konstanten oben in der Datei. Aufruf: `python fussball.py`. |
 | `Bingo.py` | Zieht Zahlen 1 bis 75, bis eine Reihe, Spalte oder Diagonale voll ist. Freies Feld in der Mitte, markierte Zahlen als `X`. |
 | `JumpAndRun1.py` | Pfeile bewegen, Leertaste springt, Doppelsprung durch Loslassen und erneutes Drücken. |
 | `run.py` / `sort.py` | Vergleicht Bubblesort, Shakersort und Quicksort (beide Varianten) auf drei Listen. `Sorting` zählt Vergleiche und Vertauschungen, Quicksort ist ebenfalls enthalten, als `quick_sort` (liefert eine neue Liste) und als `quick_sort_in_place` (tauscht wie Bubble- und Shakersort in der übergebenen Liste). Jedes Verfahren hat den Parameter `verbose` mit drei Stufen: `0` keine Ausgabe (Standard), `1` nur die Summen am Ende, zum Beispiel `Fertig: 2 Tausche, 4 Vergleiche` (bei Quicksort Verschiebungen), `2` zusätzlich jeder einzelne Tausch (bei Quicksort jede Verteilung auf die Listen kleiner, gleich und grösser), zum Beispiel `Sorting.bubble_sort(liste, verbose=2)`. |
@@ -364,4 +366,4 @@ Nicht im Repository (stehen in `.gitignore`): `venv/`, `.idea/`, `.vs/`, `__pyca
 - Die Abrufe der Fitnesspark-Website und von MeteoSchweiz hängen von deren Adressen ab. Ändern sich diese, brechen die
   Skripte ab. Die MeteoSchweiz-Adresse in `config.ini` verwendet `http` und sollte geprüft werden.
 - Die Auswertung der Fitnesspark-Daten lädt Plotly aus dem Internet und ist offline nicht nutzbar.
-- Automatische Tests gibt es für `sort.py`, `global_lib.py`, `game_of_life.py`, `jumprun1/` und `electricity/` (Ordner `tests/`). Die Skripte für Fitnesspark und Wetter sind nur von Hand geprüft.
+- Automatische Tests gibt es für `sort.py`, `global_lib.py`, `game_of_life.py`, `fussball.py`, `jumprun1/` und `electricity/` (Ordner `tests/`). Die Skripte für Fitnesspark und Wetter sind nur von Hand geprüft.

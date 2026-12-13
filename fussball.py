@@ -50,7 +50,7 @@ GOAL_PAUSE = 2.5                      # Sekunden Jubel nach einem Tor
 
 SPEED_FREE = 62.0                     # Lauftempo ohne Ball (Pixel pro Sekunde)
 SPEED_BALL = 52.0                     # mit Ball etwas langsamer
-AI_FACTOR = 0.88                      # Computerspieler sind etwas langsamer als du
+AI_FACTOR = 0.85                      # Computerspieler sind etwas langsamer als du
 ACCEL = 420.0
 CARRY_DIST = 6.0                      # Abstand des Balls vor dem Spieler
 PICKUP_R = 6.5
@@ -73,7 +73,17 @@ KEEPER_SPACE = 45.0                   # so weit müssen die Gegner vom Torwart w
 KEEPER_PUSH = 140.0                   # so schnell (Pixel pro Sekunde) werden sie aus dieser Zone geschoben
 TACKLE_R = 6.5
 TACKLE_COOLDOWN = 0.8
-TACKLE_CHANCE = 0.5
+TACKLE_CHANCE = 0.5                   # deine Chance, einem Computerspieler den Ball abzunehmen
+AI_TACKLE_CHANCE = 0.4                # Chance eines Computerspielers gegen dich
+AI_TACKLE_COOLDOWN = 1.3              # so lange braucht ein Computerspieler nach einem Versuch
+PROTECT_TIME = 0.6                    # nach einer Ballannahme darf dir der Ball kurz nicht abgenommen werden
+PRESS_DIST = 16.0                     # so nah geht der erste Verteidiger an den Ballführer heran, ohne zu grätschen
+COMMIT_CHANCE = 0.55                  # Chance pro Entscheidung, dass er zum Zweikampf ansetzt
+COMMIT_TIME = 0.7                     # so lange läuft er dann direkt auf den Ball zu
+REACTION = (0.2, 0.4)                 # so lange (Sekunden) behalten Computerspieler ihr Laufziel, danach wird neu entschieden
+AI_PASS_ERROR = 10.0                  # Fehler (Grad) bei Pässen des Computers
+AI_SHOOT_ERROR = 8.0                  # Fehler (Grad) bei Schüssen des Computers
+AI_TOUCH_ERROR = 0.5                  # Ballverlust pro Sekunde, wenn ein Computerspieler am Ball bedrängt wird
 SHOOT_RANGE = 110.0                   # aus dieser Entfernung schiessen Computerspieler aufs Tor
 INPUT_BUFFER = 0.15                   # ein kurz vor der Ballannahme gedrückter Schuss/Pass zählt noch
 DEADZONE = 0.25
@@ -156,6 +166,10 @@ class Player:
         self.hold = 0.0                   # wie lange der Torwart den Ball schon hält
         self.aim_error = 0.0              # Ungenauigkeit des Torwarts beim Einschätzen eines Schusses
         self.speed_factor = 1.0
+        self.plan = None                  # Laufziel des Computerspielers (wird mit Reaktionszeit erneuert)
+        self.plan_t = 0.0
+        self.commit = 0.0                 # > 0: er geht gerade direkt in den Zweikampf
+        self.protect = 0.0                # > 0: kann den Ball nicht abgenommen bekommen
 
 
 class Ball:
@@ -219,6 +233,8 @@ class Match:
             progress = (self.ball.pos.x - own_goal_x(p.team)) * d - PITCH.w / 2  # > 0: Ball in der gegnerischen Hälfte
             along = clamp(along + 0.3 * progress, 22, PITCH.w - 30)
         y = PITCH.top + fy * PITCH.h
+        if not kickoff and not p.keeper:
+            y += 0.3 * (self.ball.pos.y - y)  # die Mannschaft schiebt zur Ballseite
         return Vector2(own_goal_x(p.team) + d * along, y)
 
     def reset_positions(self, kickoff_team):
@@ -227,7 +243,8 @@ class Match:
             p.pos = self.home_position(p, kickoff=True)
             p.vel = Vector2()
             p.facing = Vector2(attack_dir(p.team), 0)
-            p.no_pickup = p.tackle_cd = p.hold = 0.0
+            p.no_pickup = p.tackle_cd = p.hold = p.commit = p.protect = 0.0
+            p.plan = None
             p.think = self.rng.uniform(0.1, 0.4)
         front = self.players_of(kickoff_team)[4]
         front.pos = Vector2(PITCH.centerx - attack_dir(kickoff_team) * 4, PITCH.centery)
@@ -254,6 +271,7 @@ class Match:
         for p in self.players:
             p.no_pickup = max(0.0, p.no_pickup - dt)
             p.tackle_cd = max(0.0, p.tackle_cd - dt)
+            p.protect = max(0.0, p.protect - dt)
         self.ball.block_cd = max(0.0, self.ball.block_cd - dt)
 
         if self.state == 'kickoff':
@@ -570,9 +588,13 @@ class Match:
             for o in self.players:
                 if o.team == c.team or o.keeper or o.tackle_cd > 0:
                     continue
+                ai = o is not self.controlled
+                if ai and (o.commit <= 0 or c.protect > 0):
+                    continue  # Computerspieler grätschen nur, wenn sie dazu ansetzen, und nicht gegen einen frisch angenommenen Ball
                 if (o.pos - c.pos).length() <= TACKLE_R:
-                    o.tackle_cd = TACKLE_COOLDOWN
-                    if self.rng.random() < TACKLE_CHANCE:
+                    o.tackle_cd = AI_TACKLE_COOLDOWN if ai else TACKLE_COOLDOWN
+                    o.commit = 0.0
+                    if self.rng.random() < (AI_TACKLE_CHANCE if ai else TACKLE_CHANCE):
                         c.no_pickup = 0.6
                         self.claim(o)
                         return
@@ -583,6 +605,8 @@ class Match:
         self.ball.curve_button = None
         self.ball.last_kicker = p
         p.hold = 0.0
+        if p.team == HUMAN_TEAM:
+            p.protect = PROTECT_TIME
 
     def keeper_parry(self, keeper):
         """Der Torwart wehrt einen harten Schuss ab (meistens) oder greift daneben."""
@@ -622,28 +646,74 @@ class Match:
             return self.keeper_velocity(p, dt, base * 1.1)
         if carrier is p:
             return self.carrier_velocity(p, dt, base)
-        target = self.ai_target(p)
+        p.plan_t -= dt
+        p.commit = max(0.0, p.commit - dt)
+        if p.plan is None or p.plan_t <= 0:  # Reaktionszeit: das Ziel wird nur alle paar Zehntelsekunden neu bestimmt
+            p.plan_t = self.rng.uniform(*REACTION)
+            self.ai_decide(p)
+        live = p.commit > 0 or (carrier is None and p in self.chasers[p.team])  # Zweikampf und freier Ball: sofort reagieren
+        target = self.ai_target(p) if live else p.plan
         to = target - p.pos
         dist = to.length()
         if dist < 2:
             return Vector2()
         return to.normalize() * base * min(1.0, dist / 10)  # vor dem Ziel abbremsen
 
+    def ai_decide(self, p):
+        """Neues Laufziel mit kleiner Ungenauigkeit; der erste Verteidiger entscheidet, ob er zum Zweikampf ansetzt."""
+        carrier = self.carrier
+        if (carrier is not None and carrier.team != p.team and self.chasers[p.team][:1] == [p]
+                and p.commit <= 0 and p.tackle_cd <= 0 and (carrier.pos - p.pos).length() < 40
+                and self.rng.random() < COMMIT_CHANCE):
+            p.commit = COMMIT_TIME
+        noise = Vector2(self.rng.uniform(-5, 5), self.rng.uniform(-5, 5))
+        p.plan = self.clamp_to_pitch(self.ai_target(p) + noise, 8)
+
     def ai_target(self, p):
-        d = attack_dir(p.team)
+        """Wo der Spieler hin will: anbieten, wenn das eigene Team den Ball hat, sonst pressen, absichern oder Raum decken."""
         carrier, ball = self.carrier, self.ball
         home = self.home_position(p)
-        if carrier is not None and carrier.team == p.team:  # eigenes Team hat den Ball: nach vorne anbieten
-            target = home + Vector2(d * 28, 0)
-            if (target - carrier.pos).length() < 30:
-                away = target - carrier.pos
-                target = carrier.pos + (away.normalize() if away.length() else Vector2(d, 0)) * 30
-        elif p in self.chasers[p.team]:  # Gegner hat den Ball oder er ist frei: draufgehen
-            target = carrier.pos + carrier.vel * 0.2 if carrier is not None else ball.pos + ball.vel * 0.25
-        else:  # verteidigen: zwischen Ball und eigenes Tor stellen
-            goal = Vector2(own_goal_x(p.team), PITCH.centery)
-            target = (home + (goal + (ball.pos - goal) * 0.55)) / 2
+        goal = Vector2(own_goal_x(p.team), PITCH.centery)
+        if carrier is not None and carrier.team == p.team:
+            target = self.support_target(p, carrier, home)
+        elif carrier is None:  # freier Ball: die zwei Nächsten gehen hin, die anderen halten ihre Position
+            target = ball.pos + ball.vel * 0.25 if p in self.chasers[p.team] else home
+        else:
+            chasers = self.chasers[p.team]
+            behind = goal - carrier.pos
+            behind = behind.normalize() if behind.length() else Vector2(attack_dir(p.team), 0)
+            if chasers and p is chasers[0]:  # erster Verteidiger: auf Abstand zwischen Ball und Tor, nur manchmal ein Zweikampf
+                target = carrier.pos + carrier.vel * 0.2 if p.commit > 0 else carrier.pos + behind * PRESS_DIST
+            elif len(chasers) > 1 and p is chasers[1]:  # zweiter: sichert dahinter ab
+                target = carrier.pos + behind * (PRESS_DIST + 18) + Vector2(0, (PITCH.centery - carrier.pos.y) * 0.2)
+            else:
+                target = home
         return self.clamp_to_pitch(target, 8)
+
+    def support_target(self, p, carrier, home):
+        """Laufwege bei eigenem Ballbesitz: Stürmer läuft in die Tiefe, Aussen bleiben breit und vor dem Ball,
+        der Mittelfeldspieler bietet sich dahinter an, Abwehrspieler schieben nach."""
+        d = attack_dir(p.team)
+        c = carrier.pos
+        if p.index == 4:      # Stürmer: vor den Ball, zur anderen Seite als der Ballführer
+            target = Vector2(c.x + d * 40, PITCH.centery + (PITCH.centery - c.y) * 0.6)
+        elif p.index in (2, 3):  # Aussen: breit und etwas vor dem Ball
+            lane = PITCH.top + (0.14 if p.index == 2 else 0.86) * PITCH.h
+            target = Vector2(c.x + d * 22, lane)
+        elif p.index == 1:    # Mittelfeld: hinter dem Ball anbieten, ein Stück zur Mitte versetzt
+            target = Vector2(c.x - d * 26, c.y + (PITCH.centery - c.y) * 0.5 + (18 if c.y < PITCH.centery else -18))
+        else:
+            target = home + Vector2(d * 20, 0)
+        for t in self.players_of(p.team, field_only=True):  # nicht aufeinander stehen
+            if t is p:
+                continue
+            away = target - t.pos
+            if 0 < away.length() < 24:
+                target += away.normalize() * (24 - away.length())
+        if (target - c).length() < 28:  # nicht direkt auf den Ballführer
+            away = target - c
+            target = c + (away.normalize() if away.length() else Vector2(d, 0)) * 28
+        return target
 
     def carrier_velocity(self, p, dt, speed):
         """Ballführender Computerspieler: aufs Tor schiessen, passen oder dribbeln."""
@@ -660,6 +730,9 @@ class Match:
             pressed = any(not o.keeper and (o.pos - p.pos).length() < 16 for o in opponents)
             if (pressed or self.rng.random() < 0.12) and self.ai_pass(p, opponents):
                 return Vector2()
+        if any(not o.keeper and (o.pos - p.pos).length() < 14 for o in opponents) and self.rng.random() < AI_TOUCH_ERROR * dt:
+            self.kick(p, Vector2(p.facing), 70)  # schlechte Ballmitnahme unter Druck: der Ball springt weg
+            return Vector2()
         direction = to_goal.normalize() if to_goal.length() else Vector2(d, 0)
         for o in opponents:  # Gegnern ausweichen
             away = p.pos - o.pos
@@ -677,7 +750,7 @@ class Match:
         keeper = next(k for k in self.players if k.keeper and k.team != p.team)
         corner_y = GOAL_TOP + 7 if keeper.pos.y > PITCH.centery else GOAL_BOTTOM - 7
         aim = Vector2(goal.x, corner_y + self.rng.uniform(-4, 4))
-        self.kick(p, aim - p.pos, SHOOT_SPEED)
+        self.kick(p, (aim - p.pos).rotate(self.rng.uniform(-AI_SHOOT_ERROR, AI_SHOOT_ERROR)), SHOOT_SPEED)
 
     def ai_pass(self, p, opponents):
         """Pass zum besten freien Mitspieler. Gibt False zurück, wenn keiner in Frage kommt."""
@@ -697,7 +770,8 @@ class Match:
         if best is None:
             return False
         aim = best.pos + best.vel * 0.4
-        self.kick(p, aim - p.pos, clamp((aim - p.pos).length() * BALL_FRICTION * 1.15 + 30, 90, 190))
+        direction = (aim - p.pos).rotate(self.rng.uniform(-AI_PASS_ERROR, AI_PASS_ERROR))  # Pässe sind nicht perfekt
+        self.kick(p, direction, clamp((aim - p.pos).length() * BALL_FRICTION * 1.15 + 30, 90, 190))
         return True
 
     def keeper_velocity(self, k, dt, speed):

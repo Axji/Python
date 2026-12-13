@@ -494,6 +494,7 @@ def test_tackle_takes_the_ball_when_it_succeeds():
     p = m.controlled
     opp = m.players_of(fb.RED, field_only=True)[0]
     p.pos, opp.pos = Vector2(150, 120), Vector2(153, 120)
+    opp.commit = 0.5  # er setzt zum Zweikampf an
     give_ball(m, p)
     m.resolve_possession()
     assert m.carrier is opp
@@ -505,9 +506,161 @@ def test_tackle_fails_when_unlucky_and_has_a_cooldown():
     p = m.controlled
     opp = m.players_of(fb.RED, field_only=True)[0]
     p.pos, opp.pos = Vector2(150, 120), Vector2(153, 120)
+    opp.commit = 0.5
     give_ball(m, p)
     m.resolve_possession()
-    assert m.carrier is p and opp.tackle_cd > 0
+    assert m.carrier is p and opp.tackle_cd >= fb.AI_TACKLE_COOLDOWN and opp.commit == 0
+
+
+def test_computer_player_does_not_tackle_without_committing():
+    m = play_match(AlwaysRandom())
+    clear_field(m)
+    p = m.controlled
+    opp = m.players_of(fb.RED, field_only=True)[0]
+    p.pos, opp.pos = Vector2(150, 120), Vector2(153, 120)
+    give_ball(m, p)
+    m.resolve_possession()
+    assert m.carrier is p
+
+
+def test_freshly_received_ball_is_protected_from_computer_tackles():
+    m = play_match(AlwaysRandom())
+    clear_field(m)
+    p = m.controlled
+    opp = m.players_of(fb.RED, field_only=True)[0]
+    p.pos, opp.pos = Vector2(150, 120), Vector2(153, 120)
+    opp.commit = 0.5
+    m.claim(p)
+    assert p.protect == fb.PROTECT_TIME
+    m.resolve_possession()
+    assert m.carrier is p
+    p.protect = 0.0
+    m.resolve_possession()
+    assert m.carrier is opp
+
+
+def test_your_own_tackles_need_no_commitment():
+    m = play_match(AlwaysRandom())
+    clear_field(m)
+    human = m.controlled
+    red = m.players_of(fb.RED, field_only=True)[0]
+    human.pos, red.pos = Vector2(150, 120), Vector2(153, 120)
+    m.carrier = red
+    m.resolve_possession()
+    assert m.carrier is human
+
+
+def test_only_the_first_defender_presses_and_keeps_a_distance():
+    m = play_match(NoRandom())
+    clear_field(m, frozen=False)
+    carrier = m.controlled
+    carrier.pos = Vector2(200, 120)
+    give_ball(m, carrier)
+    reds = m.players_of(fb.RED, field_only=True)
+    for r, (x, y) in zip(reds, [(240, 110), (250, 130), (270, 60), (270, 180)]):
+        r.pos = Vector2(x, y)
+    m.update_chasers()
+    first, second = m.chasers[fb.RED]
+    assert first is reds[0]
+    d1 = (m.ai_target(first) - carrier.pos).length()
+    d2 = (m.ai_target(second) - carrier.pos).length()
+    assert d1 == pytest.approx(fb.PRESS_DIST, abs=0.5) and d2 > d1 + 10
+    others = [r for r in reds if r not in (first, second)]
+    assert all((m.ai_target(r) - carrier.pos).length() > 40 for r in others)
+
+
+def test_committed_defender_goes_straight_at_the_ball_carrier():
+    m = play_match(NoRandom())
+    clear_field(m, frozen=False)
+    carrier = m.controlled
+    carrier.pos = Vector2(200, 120)
+    give_ball(m, carrier)
+    red = m.players_of(fb.RED, field_only=True)[0]
+    red.pos = Vector2(230, 120)
+    m.update_chasers()
+    red.commit = 0.5
+    assert (m.ai_target(red) - carrier.pos).length() < 2
+
+
+def test_computer_decides_with_a_reaction_delay():
+    m = play_match(NoRandom())
+    clear_field(m, frozen=False)
+    carrier = m.controlled
+    carrier.pos = Vector2(200, 120)
+    give_ball(m, carrier)
+    red = m.players_of(fb.RED, field_only=True)[0]
+    red.pos = Vector2(260, 120)
+    m.update_chasers()
+    m.ai_velocity(red, fb.STEP)
+    first_plan = Vector2(red.plan)
+    carrier.pos = Vector2(200, 60)  # der Ballführer wechselt blitzschnell die Seite
+    m.ball.pos = carrier.pos + Vector2(6, 0)
+    m.ai_velocity(red, fb.STEP)
+    assert red.plan == first_plan  # das alte Ziel gilt noch, bis die Reaktionszeit um ist
+
+
+def test_attackers_run_ahead_of_the_ball_and_stay_wide():
+    m = play_match(NoRandom())
+    clear_field(m, frozen=False)
+    carrier = m.players_of(fb.RED, field_only=True)[1]
+    carrier.pos = Vector2(240, 120)
+    m.carrier = carrier
+    m.controlled.pos = Vector2(40, 40)
+    reds = m.players_of(fb.RED, field_only=True)
+    forward = next(r for r in reds if r.index == 4)
+    wings = [r for r in reds if r.index in (2, 3)]
+    mid = next(r for r in reds if r.index == 1)
+    for r in reds:
+        if r is not carrier:
+            r.pos = Vector2(260, 100)
+    d = fb.attack_dir(fb.RED)
+    carrier.index = 1
+    mid.index = 3 if mid is not carrier else mid.index
+    f_target = m.support_target(forward, carrier, m.home_position(forward))
+    assert (f_target.x - carrier.pos.x) * d > 20  # in die Tiefe
+    ys = sorted(m.support_target(w, carrier, m.home_position(w)).y for w in wings if w is not carrier)
+    assert ys and (ys[0] < fb.PITCH.top + 0.25 * fb.PITCH.h or ys[-1] > fb.PITCH.bottom - 0.25 * fb.PITCH.h)
+
+
+def test_computer_passes_have_an_error_and_are_not_always_perfect():
+    angles = set()
+    for seed in range(12):
+        m = play_match(random.Random(seed))
+        clear_field(m)
+        p = m.players_of(fb.RED, field_only=True)[1]
+        mate = m.players_of(fb.RED, field_only=True)[2]
+        p.pos, p.facing = Vector2(200, 120), Vector2(1, 0)
+        mate.pos = Vector2(120, 120)
+        m.controlled = m.players_of(fb.BLUE, field_only=True)[0]
+        give_ball(m, p)
+        assert m.ai_pass(p, [])
+        error = (m.ball.vel.angle_to(Vector2(-1, 0)) + 180) % 360 - 180
+        angles.add(round(error, 1))
+        assert abs(error) <= fb.AI_PASS_ERROR + 0.5
+    assert len(angles) > 6
+
+
+def test_pressed_computer_player_sometimes_loses_the_ball():
+    lost = 0
+    for seed in range(20):
+        m = play_match(random.Random(seed))
+        clear_field(m, frozen=False)
+        p = m.players_of(fb.RED, field_only=True)[1]
+        m.controlled = m.players_of(fb.BLUE, field_only=True)[0]
+        m.controlled.pos = Vector2(40, 40)
+        p.pos, p.facing = Vector2(200, 120), Vector2(-1, 0)
+        opp = m.players_of(fb.BLUE, field_only=True)[1]
+        opp.pos = Vector2(190, 120)
+        give_ball(m, p)
+        p.think = 99.0
+        for _ in range(60 * 4):
+            opp.pos = p.pos - Vector2(8, 0)
+            p.vel = Vector2()
+            m.carrier_velocity(p, fb.STEP, 40)
+            if m.carrier is not p:
+                lost += 1
+                break
+    assert 3 <= lost <= 20
 
 
 def test_control_switches_to_the_blue_player_nearest_to_the_ball(match):
@@ -666,10 +819,13 @@ def test_computer_teams_score_and_shoot():
         def handle_human_kick(self, dt, controls):
             pass
 
-    m = AllComputer(random.Random(1), seconds=120)
-    for _ in range(60 * 125):
-        m.update(fb.STEP)
-    assert sum(m.score) >= 2
+    goals = 0
+    for seed in range(3):
+        m = AllComputer(random.Random(seed), seconds=120)
+        for _ in range(60 * 150):
+            m.update(fb.STEP)
+        goals += sum(m.score)
+    assert goals >= 1
 
 
 def test_keeper_catches_and_passes_the_ball_back_into_play():

@@ -13,7 +13,8 @@ Steuerung (Tastatur und Gamepad, ein angeschlossenes Gamepad wird automatisch er
     Esc                                          beenden
 
 Wer den Ball hat, läuft etwas langsamer. Der Ball bleibt automatisch am Fuss. Läufst du in einen Gegner mit Ball,
-versuchst du ihm den Ball abzunehmen (klappt nicht immer, und umgekehrt). Gesteuert wird immer der Blaue, der dem Ball am
+versuchst du ihm den Ball abzunehmen (klappt nicht immer, und umgekehrt). Hat der Torwart den Ball, kann man ihm den
+Ball nicht abnehmen, und die Gegner müssen Abstand halten (ein Kreis um den Torwart zeigt die Zone). Gesteuert wird immer der Blaue, der dem Ball am
 nächsten ist (die Markierung über dem Kopf zeigt ihn); bei einem Pass wechselt die Steuerung zum Empfänger.
 
 Regeln: nur Tore. Der Ball prallt an den Linien ab, nach einem Tor gibt es Anstoss für den, der es kassiert hat. Ein Spiel
@@ -57,6 +58,8 @@ BALL_FRICTION = 0.9                   # Abbremsen des rollenden Balls pro Sekund
 CURVE_RATE = 1.5                      # Drehung der Flugrichtung in rad/s bei vollem seitlichem Ausschlag
 CURVE_TIME = 1.0                      # so lange nach dem Schuss lässt sich der Ball noch krümmen
 KICK_COOLDOWN = 0.35                  # nach dem Schuss kann der Schütze den Ball kurz nicht wieder annehmen
+KEEPER_SPACE = 45.0                   # so weit müssen die Gegner vom Torwart weg bleiben, solange er den Ball hat
+KEEPER_PUSH = 140.0                   # so schnell (Pixel pro Sekunde) werden sie aus dieser Zone geschoben
 TACKLE_R = 6.5
 TACKLE_COOLDOWN = 0.8
 TACKLE_CHANCE = 0.5
@@ -250,6 +253,7 @@ class Match:
         for p in self.players:
             self.move_player(p, dt, controls)
         self.separate_players()
+        self.keep_distance_from_keeper(dt)
         self.update_ball(dt, controls)
         self.resolve_possession()
         self.check_goal()
@@ -340,7 +344,10 @@ class Match:
                        clamp(pos.y, PITCH.top + margin, PITCH.bottom - margin))
 
     def clamp_player(self, p):
-        pos = self.clamp_to_pitch(p.pos, PLAYER_R)
+        return self.clamp_player_pos(p.pos, p)
+
+    def clamp_player_pos(self, position, p):
+        pos = self.clamp_to_pitch(position, PLAYER_R)
         if p.keeper:  # der Torwart bleibt in seinem Strafraum
             d = attack_dir(p.team)
             goal_x = own_goal_x(p.team)
@@ -361,6 +368,27 @@ class Match:
                     push = delta / dist * ((6 - dist) / 2)
                     a.pos -= push
                     b.pos += push
+
+    def keep_distance_from_keeper(self, dt):
+        """Hat ein Torwart den Ball, werden die Gegner (auch du) aus einer Zone um ihn herausgeschoben."""
+        keeper = self.carrier
+        if keeper is None or not keeper.keeper:
+            return
+        for p in self.players:
+            if p.team == keeper.team:
+                continue
+            away = p.pos - keeper.pos
+            dist = away.length()
+            if dist >= KEEPER_SPACE:
+                continue
+            push = min(KEEPER_SPACE - dist, KEEPER_PUSH * dt)
+            radial = away / dist if dist > 0 else Vector2(attack_dir(keeper.team), 0)
+            # Gerade weg vom Torwart; geht das nicht (Spieler steht am Spielfeldrand), seitlich oder zur Feldmitte hin
+            for direction in (radial, Vector2(0, 1 if away.y >= 0 else -1), Vector2(attack_dir(keeper.team), 0)):
+                moved = self.clamp_player_pos(p.pos + direction * push, p)
+                if (moved - keeper.pos).length() > dist + 1e-6:
+                    p.pos = moved
+                    break
 
     # ---------------------------------------------------------------- Ball
 
@@ -836,6 +864,9 @@ class FussballApp:
             x, y = int(c.pos.x), int(c.pos.y) - 11 + bob
             pygame.draw.polygon(self.canvas, (20, 20, 20), [(x - 4, y - 1), (x + 4, y - 1), (x, y + 5)])
             pygame.draw.polygon(self.canvas, (255, 255, 255), [(x - 3, y), (x + 3, y), (x, y + 4)])
+        if match.carrier is not None and match.carrier.keeper and match.state == 'play':  # Zone, die die Gegner freihalten
+            c = match.carrier
+            pygame.draw.circle(self.canvas, (150, 200, 150), (int(c.pos.x), int(c.pos.y)), int(KEEPER_SPACE), 1)
         pygame.draw.rect(self.canvas, HUD_BG, (0, 0, W, PITCH.top - 2))
 
     def text(self, font, message, center, color=(255, 255, 255), shadow=True):

@@ -469,13 +469,14 @@ def test_zone_is_gone_when_the_keeper_has_thrown_the_ball():
     clear_field(m, frozen=False)
     keeper = m.players_of(fb.RED)[0]
     keeper.pos = Vector2(fb.PITCH.right - 10, fb.PITCH.centery)
-    m.controlled.pos = Vector2(fb.PITCH.right - 100, fb.PITCH.centery)
+    human = m.controlled
+    human.pos = Vector2(fb.PITCH.right - 100, fb.PITCH.centery)
     m.carrier = keeper
     step(m, 1.3)  # der Torwart hat abgeworfen
     assert m.carrier is not keeper
-    m.controlled.pos = keeper.pos - Vector2(20, 0)
-    step(m, 0.1)
-    assert (m.controlled.pos - keeper.pos).length() < fb.KEEPER_SPACE
+    human.pos = keeper.pos - Vector2(20, 0)
+    m.keep_distance_from_keeper(fb.STEP)
+    assert (human.pos - keeper.pos).length() < fb.KEEPER_SPACE
 
 
 def test_keeper_cannot_lose_the_ball_to_the_controlled_player_even_with_luck():
@@ -520,13 +521,107 @@ def test_control_switches_to_the_blue_player_nearest_to_the_ball(match):
     assert match.controlled is near
 
 
-def test_keeper_is_never_controlled(match):
+def test_keeper_is_only_controlled_while_he_holds_the_ball(match):
     clear_field(match)
     keeper = match.players_of(fb.BLUE)[0]
     keeper.pos = Vector2(fb.PITCH.left + 8, fb.PITCH.centery)
     match.ball.pos = keeper.pos + Vector2(3, 0)
-    step(match, 0.5)
+    step(match, 0.2)
+    assert match.carrier is keeper and match.controlled is keeper
+    match.kick(keeper, Vector2(1, 0), fb.PASS_SPEED)
+    step(match, 0.2)
     assert not match.controlled.keeper
+
+
+def charged_lob(hold, stick=(1, 0)):
+    """Dein Torwart hält den Ball, Schuss wird hold Sekunden gehalten und dann losgelassen."""
+    stick = Vector2(stick)
+    m = play_match()
+    clear_field(m)
+    keeper = m.players_of(fb.BLUE)[0]
+    keeper.pos = Vector2(fb.PITCH.left + 12, fb.PITCH.centery)
+    give_ball(m, keeper)
+    m.update(fb.STEP, Controls(move=stick, shoot_pressed=True, shoot_held=True))
+    step(m, hold, Controls(move=stick, shoot_held=True))
+    m.update(fb.STEP, Controls(move=stick))
+    return m, keeper
+
+
+def test_keeper_kick_is_a_high_ball_nobody_can_catch_in_the_air():
+    m, keeper = charged_lob(0.6)
+    assert m.ball.airborne and m.carrier is None
+    opp = m.players_of(fb.RED, field_only=True)[0]
+    for _ in range(20):
+        opp.pos = Vector2(m.ball.pos)  # ein Gegner steht genau unter dem Ball
+        m.update(fb.STEP)
+        assert m.carrier is None or not m.ball.airborne
+
+
+def test_keeper_kick_lands_and_can_then_be_taken():
+    m, keeper = charged_lob(0.6)
+    step(m, 2.5)
+    assert not m.ball.airborne
+
+
+def test_longer_charge_flies_further():
+    short, _ = charged_lob(0.1)
+    long, _ = charged_lob(1.0)
+    for m in (short, long):
+        while m.ball.airborne:
+            m.update(fb.STEP)
+    assert long.ball.pos.x - short.ball.pos.x > 100
+
+
+def test_keeper_kick_direction_follows_the_stick():
+    m, _ = charged_lob(0.6, stick=Vector2(0, 1))
+    while m.ball.airborne:
+        m.update(fb.STEP)
+    assert m.ball.pos.y > fb.PITCH.centery + 30
+
+
+def test_high_ball_goes_over_the_goal_when_it_is_still_high():
+    m = play_match()
+    clear_field(m)
+    m.controlled.pos = Vector2(40, 40)
+    m.ball.pos, m.ball.vel = Vector2(fb.PITCH.right - 12, fb.PITCH.centery), Vector2(120, 0)
+    m.ball.z, m.ball.vz, m.ball.g = 30.0, 0.0, 0.0
+    step(m, 0.3)
+    assert m.score == [0, 0]
+
+
+def test_computer_keeper_also_kicks_high_balls():
+    m = play_match(random.Random(2))
+    clear_field(m, frozen=False)
+    keeper = m.players_of(fb.RED)[0]
+    keeper.pos = Vector2(fb.PITCH.right - 8, fb.PITCH.centery)
+    m.controlled.pos = Vector2(40, 40)
+    m.carrier = keeper
+    seen = False
+    for _ in range(round(1.5 / fb.STEP)):
+        m.update(fb.STEP)
+        seen = seen or m.ball.airborne
+    assert seen
+
+
+def test_shot_goes_where_the_stick_points_while_the_player_keeps_running(match):
+    p = match.controlled
+    clear_field(match)
+    p.pos, p.facing = Vector2(100, 100), Vector2(1, 0)
+    give_ball(match, p)
+    match.update(fb.STEP, Controls(move=Vector2(0, 1), shoot_pressed=True, shoot_held=True))
+    assert match.ball.vel.y > 200 and abs(match.ball.vel.x) < 1
+    step(match, 0.3, Controls(move=Vector2(0, 1), shoot_held=True))
+    assert p.pos.y > 100 + 8  # der Spieler läuft weiter
+
+
+def test_keeper_auto_distributes_after_holding_too_long():
+    m = play_match(NoRandom())
+    clear_field(m)
+    keeper = m.players_of(fb.BLUE)[0]
+    keeper.pos = Vector2(fb.PITCH.left + 12, fb.PITCH.centery)
+    give_ball(m, keeper)
+    step(m, fb.KEEPER_HOLD_MAX + 0.5, Controls())
+    assert m.carrier is not keeper
 
 
 # ---------------------------------------------------------------- Spielzeit und Computer

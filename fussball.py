@@ -5,9 +5,13 @@ Aufruf:
 
 Steuerung (Tastatur und Gamepad, ein angeschlossenes Gamepad wird automatisch erkannt):
     Pfeile oder WASD / Stick oder Steuerkreuz   laufen
-    X, J oder Leertaste / Knopf B oder X         schiessen (in Blickrichtung)
-    C oder K / Knopf A oder Y                    passen (in Blickrichtung, langsamer als ein Schuss)
-    Kurve: Schiess- oder Passtaste nach dem Schuss gedrückt halten und die Richtung seitlich bewegen
+    X, J oder Leertaste / Knopf B oder X         schiessen: der Ball fliegt sofort in Richtung des Sticks los
+                                                 (ohne Stick in Laufrichtung), du läufst normal weiter
+    C oder K / Knopf A oder Y                    passen (gleiche Richtung, langsamer als ein Schuss)
+    Kurve: Schiess- oder Passtaste nach dem Schuss gedrückt halten und den Stick seitlich bewegen
+    Torwart: Hat dein Torwart den Ball, steuerst du ihn. Schuss halten lädt den Abschlag auf (länger = weiter), der
+             Stick wählt die Richtung, beim Loslassen fliegt ein hoher Ball, den erst nach der Landung jemand
+             fangen kann. Pass spielt flach. Nach 6 Sekunden schlägt er selbst ab.
     P                                            Pause
     Enter                                        neues Spiel (im Menü und nach dem Abpfiff)
     Esc                                          beenden
@@ -15,7 +19,8 @@ Steuerung (Tastatur und Gamepad, ein angeschlossenes Gamepad wird automatisch er
 Wer den Ball hat, läuft etwas langsamer. Der Ball bleibt automatisch am Fuss. Läufst du in einen Gegner mit Ball,
 versuchst du ihm den Ball abzunehmen (klappt nicht immer, und umgekehrt). Hat der Torwart den Ball, kann man ihm den
 Ball nicht abnehmen, und die Gegner müssen Abstand halten (ein Kreis um den Torwart zeigt die Zone). Gesteuert wird immer der Blaue, der dem Ball am
-nächsten ist (die Markierung über dem Kopf zeigt ihn); bei einem Pass wechselt die Steuerung zum Empfänger.
+nächsten ist (die Markierung über dem Kopf zeigt ihn); bei einem Pass wechselt die Steuerung zum Empfänger. Hat dein
+Torwart den Ball, steuerst du ihn, sonst nie.
 
 Regeln: nur Tore. Der Ball prallt an den Linien ab, nach einem Tor gibt es Anstoss für den, der es kassiert hat. Ein Spiel
 dauert drei Minuten. Der Spielablauf (Match) ist von der Anzeige (FussballApp) getrennt und lässt sich ohne Fenster testen.
@@ -54,6 +59,12 @@ CLAIM_MAX_SPEED = 200.0               # schnellere Bälle kann ein Feldspieler n
 KEEPER_CATCH_SPEED = 190.0
 SHOOT_SPEED = 240.0
 PASS_SPEED = 160.0
+CHARGE_MAX = 1.0                      # so lange lädt der Abschlag deines Torwarts auf (Sekunden Schuss halten)
+KEEPER_MIN_RANGE = 60.0               # Flugweite des Torwart-Abschlags bei kurzem Drücken
+KEEPER_MAX_RANGE = 300.0              # Flugweite bei vollem Aufladen
+KEEPER_HOLD_MAX = 6.0                 # dein Torwart schlägt nach so vielen Sekunden selbst ab
+LANDING_DAMP = 0.4                    # ein hoher Ball verliert beim Aufkommen so viel Tempo
+CROSSBAR = 14.0                       # höher als das fliegt ein Ball über das Tor
 BALL_FRICTION = 0.9                   # Abbremsen des rollenden Balls pro Sekunde (exponentiell)
 CURVE_RATE = 1.5                      # Drehung der Flugrichtung in rad/s bei vollem seitlichem Ausschlag
 CURVE_TIME = 1.0                      # so lange nach dem Schuss lässt sich der Ball noch krümmen
@@ -155,6 +166,13 @@ class Ball:
         self.block_cd = 0.0               # nach einer Abwehr kurz keine weitere
         self.curve_button = None          # 'shoot' oder 'pass', solange der Ball noch gekrümmt werden kann
         self.curve_time = 0.0
+        self.z = 0.0                      # Höhe über dem Boden (hoher Ball des Torwarts)
+        self.vz = 0.0
+        self.g = 0.0                      # Fallbeschleunigung dieses Flugs
+
+    @property
+    def airborne(self):
+        return self.z > 0
 
     @property
     def speed(self):
@@ -179,6 +197,9 @@ class Match:
         self.last_scorer = None
         self.pending = None               # vorgemerkter Schuss/Pass: [Art, Restzeit]
         self.switch_cd = 0.0
+        self.charge = 0.0                 # so lange hältst du den Schuss mit deinem Torwart schon
+        self.charging = False
+        self.aim = Vector2(1, 0)          # Richtung des Torwart-Abschlags
         self.chasers = {BLUE: [], RED: []}
         self.reset_positions(kickoff_team=HUMAN_TEAM)
 
@@ -215,6 +236,8 @@ class Match:
         self.ball.pos = front.pos + front.facing * CARRY_DIST
         self.ball.last_kicker = front
         self.pending = None
+        self.charging = False
+        self.charge = 0.0
         self.state = 'kickoff'
         self.timer = KICKOFF_PAUSE
         if kickoff_team == HUMAN_TEAM:
@@ -268,7 +291,7 @@ class Match:
         self.switch_cd = max(0.0, self.switch_cd - dt)
         team = self.players_of(HUMAN_TEAM, field_only=True)
         c = self.carrier
-        if c is not None and c.team == HUMAN_TEAM and not c.keeper:
+        if c is not None and c.team == HUMAN_TEAM:  # auch dein Torwart, solange er den Ball hat
             self.controlled = c
             return
         ball = self.ball
@@ -285,6 +308,11 @@ class Match:
 
     def handle_human_kick(self, dt, controls):
         """Schuss oder Pass des gesteuerten Spielers. Ein kurz vor der Ballannahme gedrückter Knopf wird vorgemerkt."""
+        keeper = self.controlled
+        if keeper is not None and keeper.keeper and self.carrier is keeper:
+            self.handle_keeper_input(keeper, dt, controls)
+            return
+        self.charging = False
         if controls.shoot_pressed:
             self.pending = ['shoot', INPUT_BUFFER]
         elif controls.pass_pressed:
@@ -294,24 +322,60 @@ class Match:
         p = self.controlled
         if p is not None and self.carrier is p:
             kind = self.pending[0]
-            self.kick(p, p.facing, SHOOT_SPEED if kind == 'shoot' else PASS_SPEED, button=kind)
+            self.kick(p, self.aim_direction(p, controls), SHOOT_SPEED if kind == 'shoot' else PASS_SPEED, button=kind)
             self.pending = None
             return
         self.pending[1] -= dt
         if self.pending[1] <= 0:
             self.pending = None
 
-    def kick(self, p, direction, speed, button=None):
-        """Der Spieler tritt den Ball in die Richtung. button merkt, welcher Knopf die Kurve steuern darf."""
-        d = Vector2(direction) if Vector2(direction).length() > 0 else Vector2(p.facing)
-        d = d.normalize()
+    def aim_direction(self, p, controls):
+        """Schuss- und Passrichtung: der Stick, ohne Stick die Blickrichtung."""
+        if controls.move.length() > 0.3:
+            return controls.move.normalize()
+        return Vector2(p.facing)
+
+    def handle_keeper_input(self, k, dt, controls):
+        """Dein Torwart mit Ball: Schuss halten lädt den hohen Abschlag auf, Loslassen schlägt ihn, Pass spielt flach."""
+        self.pending = None
+        k.hold += dt
+        self.aim = self.aim_direction(k, controls)
+        if controls.shoot_pressed:
+            self.charging, self.charge = True, 0.0
+        if self.charging:
+            if controls.shoot_held:
+                self.charge = min(CHARGE_MAX, self.charge + dt)
+            else:
+                self.charging = False
+                self.lob(k, self.aim, self.charge_range())
+                return
+        if controls.pass_pressed:
+            self.charging = False
+            self.kick(k, self.aim, PASS_SPEED, button='pass')
+        elif k.hold > KEEPER_HOLD_MAX:
+            self.charging = False
+            self.keeper_distribute(k)
+
+    def charge_range(self):
+        """Flugweite des Abschlags je nach Haltedauer."""
+        return KEEPER_MIN_RANGE + (KEEPER_MAX_RANGE - KEEPER_MIN_RANGE) * self.charge / CHARGE_MAX
+
+    def aim_target(self):
+        """Wo der aufgeladene Abschlag landen würde (für die Anzeige), sonst None."""
+        k = self.carrier
+        if not self.charging or k is None or not k.keeper:
+            return None
+        start = k.pos + self.aim * CARRY_DIST
+        return self.clamp_to_pitch(start + self.aim * self.charge_range(), BALL_R)
+
+    def release_ball(self, p, d):
+        """Der Ball verlässt den Spieler: Zustand von Ball und Spieler zurücksetzen."""
         ball = self.ball
-        ball.pos = self.clamp_to_pitch(p.pos + d * CARRY_DIST, BALL_R)
-        ball.vel = d * speed
         ball.last_kicker = p
         ball.block_cd = 0.0
-        ball.curve_button = button if p is self.controlled else None
+        ball.curve_button = None
         ball.curve_time = CURVE_TIME
+        ball.z = ball.vz = ball.g = 0.0
         self.carrier = None
         p.no_pickup = KICK_COOLDOWN
         p.facing = d
@@ -319,6 +383,34 @@ class Match:
         for k in self.players:
             if k.keeper:
                 k.aim_error = self.rng.uniform(-9, 9)  # der Torwart schätzt jeden Schuss etwas anders ein
+
+    def kick(self, p, direction, speed, button=None):
+        """Der Spieler tritt den Ball in die Richtung. button merkt, welcher Knopf die Kurve steuern darf."""
+        d = Vector2(direction) if Vector2(direction).length() > 0 else Vector2(p.facing)
+        d = d.normalize()
+        self.release_ball(p, d)
+        ball = self.ball
+        ball.pos = self.clamp_to_pitch(p.pos + d * CARRY_DIST, BALL_R)
+        ball.vel = d * speed
+        ball.curve_button = button if p is self.controlled else None
+
+    def lob(self, p, direction, distance):
+        """Hoher Abschlag (Torwart): Der Ball fliegt in einem Bogen und landet nach distance Pixeln. Solange er fliegt,
+        kann ihn niemand annehmen. Das Ziel bleibt im Feld, am Boden rollt der Ball danach noch etwas weiter."""
+        d = Vector2(direction) if Vector2(direction).length() > 0 else Vector2(p.facing)
+        d = d.normalize()
+        self.release_ball(p, d)
+        ball = self.ball
+        start = self.clamp_to_pitch(p.pos + d * CARRY_DIST, BALL_R)
+        target = self.clamp_to_pitch(start + d * distance, BALL_R)
+        dist = (target - start).length()
+        flight = 0.55 + dist / 500          # Flugzeit in Sekunden
+        peak = 8 + dist * 0.1               # höchster Punkt in Pixeln
+        ball.pos = start
+        ball.vel = (target - start) / flight  # in der Luft gibt es keine Reibung
+        ball.z = 0.01
+        ball.vz = 4 * peak / flight
+        ball.g = 8 * peak / flight ** 2
 
     # ---------------------------------------------------------------- Bewegung
 
@@ -399,6 +491,15 @@ class Match:
             ball.pos = self.clamp_to_pitch(c.pos + c.facing * CARRY_DIST, BALL_R)
             ball.vel = Vector2()
             return
+        if ball.airborne:  # hoher Ball: Flug nach Wurfparabel ohne Reibung, beim Aufkommen verliert er Tempo
+            ball.vz -= ball.g * dt
+            ball.z += ball.vz * dt
+            ball.pos += ball.vel * dt
+            if ball.z <= 0:
+                ball.z = ball.vz = 0.0
+                ball.vel *= LANDING_DAMP
+            self.bounce_ball()
+            return
         if ball.curve_button and ball.curve_time > 0 and ball.speed > 20:
             held = controls.shoot_held if ball.curve_button == 'shoot' else controls.pass_held
             if held:
@@ -423,7 +524,7 @@ class Match:
             ball.pos.y, ball.vel.y = PITCH.top + r, abs(ball.vel.y) * 0.7
         elif ball.pos.y > PITCH.bottom - r:
             ball.pos.y, ball.vel.y = PITCH.bottom - r, -abs(ball.vel.y) * 0.7
-        in_mouth = GOAL_TOP <= ball.pos.y <= GOAL_BOTTOM
+        in_mouth = GOAL_TOP <= ball.pos.y <= GOAL_BOTTOM and ball.z <= CROSSBAR
         if ball.pos.x < PITCH.left + r and not in_mouth and ball.pos.x >= PITCH.left - 1:
             ball.pos.x, ball.vel.x = PITCH.left + r, abs(ball.vel.x) * 0.7
         elif ball.pos.x > PITCH.right - r and not in_mouth and ball.pos.x <= PITCH.right + 1:
@@ -437,6 +538,8 @@ class Match:
     def resolve_possession(self):
         ball = self.ball
         if self.carrier is None:
+            if ball.airborne:
+                return  # ein hoher Ball kann erst nach der Landung angenommen oder abgewehrt werden
             for p in sorted(self.players, key=lambda q: (q.pos - ball.pos).length()):
                 if p.no_pickup > 0:
                     continue
@@ -493,7 +596,7 @@ class Match:
 
     def check_goal(self):
         ball = self.ball
-        if self.carrier is not None or not GOAL_TOP <= ball.pos.y <= GOAL_BOTTOM:
+        if self.carrier is not None or not GOAL_TOP <= ball.pos.y <= GOAL_BOTTOM or ball.z > CROSSBAR:
             return
         scorer = RED if ball.pos.x < PITCH.left - 1 else BLUE if ball.pos.x > PITCH.right + 1 else None
         if scorer is not None:
@@ -621,7 +724,7 @@ class Match:
         return to.normalize() * speed * min(1.0, dist / 6)
 
     def keeper_distribute(self, k):
-        """Der Torwart spielt den Ball zu einem Mitspieler, sonst weit nach vorne."""
+        """Der Torwart schlägt den Ball hoch zu einem freien Mitspieler, sonst weit nach vorne."""
         opponents = [o for o in self.players if o.team != k.team and not o.keeper]
         free = [t for t in self.players_of(k.team, field_only=True)
                 if (t.pos - k.pos).length() > 40
@@ -629,10 +732,10 @@ class Match:
         if free:
             target = self.rng.choice(free)
             aim = target.pos + target.vel * 0.4
-            self.kick(k, aim - k.pos, clamp((aim - k.pos).length() * BALL_FRICTION * 1.15 + 30, 90, 200))
+            self.lob(k, aim - k.pos, (aim - k.pos).length())
         else:  # niemand frei: weit nach vorne in die Mitte schlagen
             aim = Vector2(k.pos.x + attack_dir(k.team) * 150, PITCH.centery + self.rng.uniform(-40, 40))
-            self.kick(k, aim - k.pos, 170)
+            self.lob(k, aim - k.pos, (aim - k.pos).length())
 
     # ---------------------------------------------------------------- Anzeige-Hilfen
 
@@ -855,9 +958,20 @@ class FussballApp:
             self.draw_player(p)
         ball = match.ball
         bx, by = int(ball.pos.x), int(ball.pos.y)
-        pygame.draw.circle(self.canvas, (25, 70, 30), (bx + 1, by + 2), 2)
-        pygame.draw.circle(self.canvas, (250, 250, 250), (bx, by), 2)
-        self.canvas.set_at((bx, by), (40, 40, 40))
+        height = int(ball.z)
+        pygame.draw.circle(self.canvas, (25, 70, 30), (bx + 1, by + 2), 2)  # Schatten bleibt am Boden
+        pygame.draw.circle(self.canvas, (250, 250, 250), (bx, by - height), 3 if height > 10 else 2)
+        self.canvas.set_at((bx, by - height), (40, 40, 40))
+        target = match.aim_target()
+        if target is not None:  # Zielhilfe beim Aufladen des Abschlags: Linie und Kreuz an der Landestelle
+            start = match.carrier.pos
+            steps = max(1, int((target - start).length() // 6))
+            for i in range(1, steps):
+                point = start + (target - start) * (i / steps)
+                self.canvas.set_at((int(point.x), int(point.y)), (255, 235, 120))
+            tx, ty = int(target.x), int(target.y)
+            pygame.draw.line(self.canvas, (255, 235, 120), (tx - 3, ty - 3), (tx + 3, ty + 3))
+            pygame.draw.line(self.canvas, (255, 235, 120), (tx - 3, ty + 3), (tx + 3, ty - 3))
         if match.controlled is not None and match.state != 'over':  # Markierung über deinem Spieler
             c = match.controlled
             bob = int(math.sin(self.time * 8) * 1.5)
@@ -894,10 +1008,11 @@ class FussballApp:
         self.text(self.font_big, 'FUSSBALL', (W / 2, 56), (250, 220, 60))
         lines = ['Du bist Blau und spielst nach rechts, 5 gegen 5, drei Minuten.',
                  'Laufen: Pfeile oder WASD / Stick        Schuss: X, J oder Leertaste',
-                 'Pass: C oder K        Kurve: Knopf nach dem Schuss halten und seitlich lenken',
+                 'Der Stick bestimmt die Richtung. Kurve: Knopf nach dem Schuss halten und seitlich lenken',
+                 'Pass: C oder K        Torwart: Schuss halten = weiter, Stick = Richtung, loslassen = hoher Ball',
                  'Wer den Ball hat, ist etwas langsamer.  P: Pause   Esc: Ende']
         for i, line in enumerate(lines):
-            self.text(self.font_small, line, (W / 2, 96 + i * 14))
+            self.text(self.font_small, line, (W / 2, 92 + i * 13))
         if int(self.time * 2) % 2 == 0:
             self.text(self.font, 'Enter oder ein Gamepad-Knopf: Anpfiff', (W / 2, 170), (250, 220, 60))
 

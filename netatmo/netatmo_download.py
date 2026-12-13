@@ -4,6 +4,11 @@ Ablage (CSV pro Monat, Zeit in lokaler Zeit, Werte im 30-Minuten-Raster):
   daten/station/<Modul>/JJJJ-MM.csv      Temperatur, Luftfeuchtigkeit, CO2, Luftdruck, Lärm, Regen, Wind
   daten/heizung/<Raum>/JJJJ-MM.csv       Raumtemperatur und Solltemperatur
   daten/heizung/<Thermostat>/JJJJ-MM.csv Heizzeit (Sekunden Brenner an pro 30 Minuten)
+  daten/tageswerte/<Modul>/JJJJ.csv      pro abgeschlossenem Tag: Mittel, Minimum und Maximum mit Uhrzeit
+                                         (Temperatur, Feuchte, CO2, Luftdruck, Lärm, je nach Modul; Regen als Tagessumme).
+                                         Beim ersten Lauf ganzer Verlauf ab Installation der Station.
+  daten/batterie/<Modul>/JJJJ.csv        Batterie (%, mV), Funksignal, Firmware, letzte Meldung: eine Zeile pro Tag
+                                         (Momentaufnahme beim Lauf, die API hat keinen Verlauf dafür)
 und eine Kopie auf dem NAS unter /mnt/nas/home/Daten/netatmo/.
 
 Jede Messreihe wird ab dem letzten gespeicherten Zeitpunkt weitergeladen. Fehlende Tage (Server aus) werden also nachgeholt.
@@ -32,7 +37,7 @@ from pathlib import Path
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from persoenliche_daten.ablage import nas_abgleich, sperre, zusammenfuehren  # noqa: E402
+from persoenliche_daten.ablage import lese_csv, nas_abgleich, sperre, zusammenfuehren  # noqa: E402
 
 BASE_DIR = Path(__file__).resolve().parent
 DATEN = BASE_DIR / "daten"
@@ -53,6 +58,12 @@ STATION_TYPEN = {
     "NAModule3": ["sum_rain"],  # Regenmesser (mm pro 30 Min)
     "NAModule4": ["Temperature", "Humidity", "CO2"],  # zusätzliches Innenmodul
 }
+# Tageswerte (getmeasure mit scale=1day): Kürzel der API -> (Mittelwert-Typ, Spaltenname, Einheit)
+TAGES_GROESSEN = {"temp": ("Temperature", "temperatur", "c"), "hum": ("Humidity", "feuchte", "pct"),
+                  "co2": ("CO2", "co2", "ppm"), "pressure": ("Pressure", "luftdruck", "hpa"),
+                  "noise": ("Noise", "laerm", "db")}
+TAGES_TYPEN = {"NAMain": ["temp", "hum", "co2", "pressure", "noise"], "NAModule1": ["temp", "hum"],
+               "NAModule4": ["temp", "hum", "co2"], "NAModule3": []}  # Regenmesser: nur Tagessumme
 HEIZ_TYPEN = {"NATherm1", "NRV", "OTM", "BNS", "BNTH"}  # Thermostat, Ventil, Opentherm, Smarther: Raum hat Heizdaten
 SPALTEN = {"Temperature": "temperatur_c", "Humidity": "feuchte_pct", "CO2": "co2_ppm", "Pressure": "luftdruck_hpa",
            "Noise": "laerm_db", "WindStrength": "wind_kmh", "WindAngle": "windrichtung_grad", "GustStrength": "boeen_kmh",
@@ -130,6 +141,72 @@ def speichern(ordner: Path, werte: dict[int, list], typen: list[str]) -> int:
     return sum(zusammenfuehren(ordner / f"{monat}.csv", zeilen, "zeit") for monat, zeilen in pro_monat.items())
 
 
+def tages_spalten(modul_typ: str):
+    """Typen und Spaltennamen für die Tageswerte eines Moduls. Gibt (Typen, Spalten) zurück."""
+    typen, spalten = [], []
+    for g in TAGES_TYPEN[modul_typ]:
+        mittel, name, einheit = TAGES_GROESSEN[g]
+        typen += [mittel, f"min_{g}", f"date_min_{g}", f"max_{g}", f"date_max_{g}"]
+        spalten += [f"{name}_mittel_{einheit}", f"{name}_min_{einheit}", f"{name}_min_zeit",
+                    f"{name}_max_{einheit}", f"{name}_max_zeit"]
+    if modul_typ == "NAModule3":
+        typen, spalten = ["sum_rain"], ["regen_mm"]
+    return typen, spalten
+
+
+def lade_tageswerte(api: Netatmo, ordner: Path, params: dict, modul_typ: str, seit: datetime | None,
+                    installiert: datetime) -> int:
+    """Lädt die Tageswerte bis gestern: ab `seit` (falls angegeben), sonst ab dem zuletzt gespeicherten Tag (der wird
+    neu geladen, falls er beim letzten Lauf unvollständig war), bei einer neuen Reihe ab der Installation. CSV pro Jahr, Schlüssel = Datum. Gibt die Anzahl neuer Zeilen zurück."""
+    typen, spalten = tages_spalten(modul_typ)
+    dateien = sorted(ordner.glob("*.csv"))
+    zeilen = lese_csv(dateien[-1]) if dateien else []
+    beginn = seit or (datetime.fromisoformat(zeilen[-1]["datum"]) if zeilen else installiert)
+    beginn = beginn.replace(hour=0, minute=0, second=0, microsecond=0)
+    ende = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)  # heute ist noch nicht fertig
+    neu = 0
+    while beginn < ende:
+        bis = min(beginn + timedelta(days=MAX_WERTE), ende)
+        werte = api.get("getmeasure", scale="1day", type=",".join(typen), date_begin=int(beginn.timestamp()),
+                        date_end=int(bis.timestamp()) - 1, limit=MAX_WERTE, optimize="false", real_time="false",
+                        **params) or {}
+        pro_jahr = {}
+        for ts, vals in werte.items():
+            tag = datetime.fromtimestamp(int(ts)).date()  # die API setzt den Tag auf 12:00 Ortszeit
+            if all(v is None for v in vals):
+                continue
+            zeile = {"datum": tag.isoformat()}
+            for spalte, v in zip(spalten, vals):
+                if spalte.endswith("_zeit") and v is not None:
+                    v = datetime.fromtimestamp(int(v)).isoformat(timespec="minutes")
+                zeile[spalte] = v
+            pro_jahr.setdefault(tag.year, []).append(zeile)
+        neu += sum(zusammenfuehren(ordner / f"{jahr}.csv", z, "datum") for jahr, z in pro_jahr.items())
+        if api.pause_s or bis - beginn > timedelta(days=60):
+            print(f"  Tageswerte {ordner.name}: bis {bis:%Y-%m-%d}", flush=True)
+        beginn = bis
+    return neu
+
+
+def speichere_batterien(module: list[dict]) -> int:
+    """Momentaufnahme der batteriebetriebenen Module (alles ausser der Basis) als Zeile des heutigen Tages.
+    Ein zweiter Lauf am selben Tag ersetzt die Zeile. Gibt die Anzahl neuer oder geänderter Zeilen zurück."""
+    jetzt = datetime.now()
+    neu = 0
+    for mod in module:
+        if "battery_percent" not in mod and "battery_vp" not in mod:
+            continue
+        name = mod.get("module_name") or mod.get("type")
+        gesehen = mod.get("last_seen")
+        zeile = {"datum": f"{jetzt:%Y-%m-%d}", "abgefragt": jetzt.isoformat(timespec="minutes"),
+                 "modul": name, "typ": mod.get("type"), "batterie_pct": mod.get("battery_percent"),
+                 "batterie_mv": mod.get("battery_vp"), "funk": mod.get("rf_status"),  # 90 = schwach, 60 = sehr gut
+                 "erreichbar": int(bool(mod.get("reachable"))), "firmware": mod.get("firmware"),
+                 "letzte_meldung": datetime.fromtimestamp(gesehen).isoformat(timespec="minutes") if gesehen else None}
+        neu += zusammenfuehren(DATEN / "batterie" / name_fuer_ordner(name) / f"{jetzt:%Y}.csv", [zeile], "datum")
+    return neu
+
+
 def lade_reihe(api: Netatmo, ordner: Path, seit: datetime | None, abfrage) -> int:
     """Lädt eine Messreihe in Blöcken von MAX_WERTE Werten: ab `seit` (falls angegeben), sonst ab dem letzten
     gespeicherten Zeitpunkt, bei einer neuen Reihe ab START_TAGE Tagen zurück."""
@@ -168,8 +245,11 @@ def main() -> int:
 
     reihen = []  # (Bezeichnung, Ordner, Abfragefunktion)
     fehler = []
+    batterie_module = []
+    tagesreihen = []  # (Bezeichnung, Ordner, Parameter, Modultyp, Installationsdatum)
     try:
         for dev in api.get("getstationsdata").get("devices", []):
+            batterie_module += dev.get("modules", [])
             for mod in [dev, *dev.get("modules", [])]:
                 typen = STATION_TYPEN.get(mod.get("type"))
                 if not typen:
@@ -182,6 +262,10 @@ def main() -> int:
                                lambda b, e, p=params, t=typen: (api.get(
                                    "getmeasure", scale=SKALA, type=",".join(t), date_begin=b, date_end=e,
                                    limit=MAX_WERTE, optimize="false", real_time="false", **p) or {}, t)))
+                if mod.get("type") in TAGES_TYPEN:
+                    installiert = datetime.fromtimestamp(dev.get("date_setup") or time.time() - START_TAGE * 86400)
+                    tagesreihen.append((f"Tageswerte {name}", DATEN / "tageswerte" / name_fuer_ordner(name),
+                                        params, mod["type"], installiert))
     except NetatmoFehler as e:
         fehler.append(f"Wetterstation: {e}")
     try:
@@ -209,7 +293,16 @@ def main() -> int:
     if args.geraete:
         for bez, ordner, _ in reihen:
             print(f"{bez:40} -> {ordner.relative_to(BASE_DIR)}")
+        for bez, ordner, *_ in tagesreihen:
+            print(f"{bez:40} -> {ordner.relative_to(BASE_DIR)}")
+        for mod in batterie_module:
+            print(f"Batterie {mod.get('module_name')}: {mod.get('battery_percent')} % ({mod.get('battery_vp')} mV)")
         return 0
+
+    try:
+        print(f"Batterien: {speichere_batterien(batterie_module)} neue Werte")
+    except OSError as e:
+        fehler.append(f"Batterien: {e}")
 
     if seit:
         api.pause_s = NACHLADE_PAUSE_S
@@ -217,6 +310,13 @@ def main() -> int:
         try:
             neu = lade_reihe(api, ordner, seit, abfrage)
             print(f"{bez}: {neu} neue Werte")
+        except (NetatmoFehler, requests.RequestException) as e:
+            fehler.append(f"{bez}: {e}")
+
+    for bez, ordner, params, modul_typ, installiert in tagesreihen:
+        try:
+            neu = lade_tageswerte(api, ordner, params, modul_typ, seit, installiert)
+            print(f"{bez}: {neu} neue Tage")
         except (NetatmoFehler, requests.RequestException) as e:
             fehler.append(f"{bez}: {e}")
 

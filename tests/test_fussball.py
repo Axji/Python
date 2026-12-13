@@ -404,6 +404,89 @@ def test_keeper_cannot_be_tackled(match):
     assert match.carrier is keeper
 
 
+def keeper_with_ball(match, team=fb.RED):
+    """Ein Torwart hält den Ball, sonst steht niemand im Weg. Gibt (Torwart, gesteuerter Blauer) zurück."""
+    clear_field(match)
+    keeper = match.players_of(team)[0]
+    keeper.pos = Vector2(fb.PITCH.right - 10, fb.PITCH.centery)
+    match.carrier = keeper
+    match.ball.pos = keeper.pos + keeper.facing * fb.CARRY_DIST
+    return keeper, match.controlled
+
+
+def test_opponents_cannot_run_into_the_keeper_zone(match):
+    keeper, human = keeper_with_ball(match)
+    human.pos = Vector2(keeper.pos.x - 120, keeper.pos.y)
+    for _ in range(round(0.95 / fb.STEP)):  # so lange hält der Torwart den Ball (danach spielt er ihn ab)
+        match.update(fb.STEP, Controls(move=Vector2(1, 0)))
+        assert (human.pos - keeper.pos).length() >= fb.KEEPER_SPACE - 1
+    assert match.carrier is keeper
+
+
+def test_zone_pushes_a_player_out_gradually(match):
+    keeper, human = keeper_with_ball(match)
+    human.pos = keeper.pos - Vector2(10, 0)
+    match.update(fb.STEP)
+    moved = (human.pos - keeper.pos).length()
+    assert 10 < moved <= 10 + fb.KEEPER_PUSH * fb.STEP + 0.5  # nicht sofort herausgesprungen
+    step(match, 0.5)
+    assert (human.pos - keeper.pos).length() >= fb.KEEPER_SPACE - 1
+
+
+def test_player_behind_the_keeper_at_the_goal_line_is_still_pushed_out(match):
+    keeper, human = keeper_with_ball(match)
+    human.pos = Vector2(fb.PITCH.right - 4, keeper.pos.y + 3)  # zwischen Torwart und Torlinie
+    step(match, 1.0)
+    assert (human.pos - keeper.pos).length() >= fb.KEEPER_SPACE - 1
+    assert fb.PITCH.left <= human.pos.x <= fb.PITCH.right
+
+
+def test_computer_opponents_keep_their_distance_too(match):
+    clear_field(match, frozen=False)
+    keeper = match.players_of(fb.RED)[0]
+    keeper.pos = Vector2(fb.PITCH.right - 10, fb.PITCH.centery)
+    match.controlled.pos = Vector2(40, 40)
+    match.carrier = keeper
+    for p in match.players_of(fb.BLUE, field_only=True):
+        p.pos = keeper.pos - Vector2(15, 5)
+    step(match, 0.5)  # in dieser Zeit werden sie aus der Zone geschoben
+    for _ in range(round(0.4 / fb.STEP)):  # danach bleiben sie draussen, bis der Torwart nach einer Sekunde abwirft
+        match.update(fb.STEP)
+        for p in match.players_of(fb.BLUE):
+            assert (p.pos - keeper.pos).length() >= fb.KEEPER_SPACE - 1 or p is match.controlled
+
+
+def test_own_teammates_may_stand_next_to_their_keeper(match):
+    keeper, _ = keeper_with_ball(match)
+    mate = match.players_of(fb.RED, field_only=True)[0]
+    mate.pos = keeper.pos - Vector2(12, 0)
+    step(match, 0.5)
+    assert (mate.pos - keeper.pos).length() < fb.KEEPER_SPACE
+
+
+def test_zone_is_gone_when_the_keeper_has_thrown_the_ball():
+    m = play_match(random.Random(2))
+    clear_field(m, frozen=False)
+    keeper = m.players_of(fb.RED)[0]
+    keeper.pos = Vector2(fb.PITCH.right - 10, fb.PITCH.centery)
+    m.controlled.pos = Vector2(fb.PITCH.right - 100, fb.PITCH.centery)
+    m.carrier = keeper
+    step(m, 1.3)  # der Torwart hat abgeworfen
+    assert m.carrier is not keeper
+    m.controlled.pos = keeper.pos - Vector2(20, 0)
+    step(m, 0.1)
+    assert (m.controlled.pos - keeper.pos).length() < fb.KEEPER_SPACE
+
+
+def test_keeper_cannot_lose_the_ball_to_the_controlled_player_even_with_luck():
+    m = play_match(AlwaysRandom())  # jeder Zweikampf würde gelingen
+    keeper, human = keeper_with_ball(m)
+    human.pos = Vector2(fb.PITCH.right - 30, keeper.pos.y)
+    human.facing = Vector2(1, 0)
+    step(m, 0.9, Controls(move=Vector2(1, 0)))
+    assert m.carrier is keeper
+
+
 def test_tackle_takes_the_ball_when_it_succeeds():
     m = play_match(AlwaysRandom())
     clear_field(m)

@@ -1,0 +1,617 @@
+"""Tests für fussball.py: Ballphysik, Schiessen, Passen, Kurve, Tore, Zweikämpfe und Eingabe (ohne Fenster)."""
+import os
+import random
+
+import pytest
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+pygame = pytest.importorskip("pygame")
+
+import fussball as fb  # noqa: E402
+from fussball import Controls, Vector2  # noqa: E402
+
+
+class NoRandom(random.Random):
+    """Zufall, der nie zuschlägt: Zweikämpfe scheitern, Abwehr daneben."""
+
+    def random(self):
+        return 0.99
+
+    def uniform(self, a, b):
+        return (a + b) / 2
+
+
+class AlwaysRandom(NoRandom):
+    def random(self):
+        return 0.0
+
+
+def play_match(rng=None):
+    """Ein Spiel im Spielzustand: Anstosspause vorbei, der blaue Anstosser (du) hat den Ball."""
+    match = fb.Match(rng or NoRandom())
+    match.state = 'play'
+    return match
+
+
+def clear_field(match, frozen=True):
+    """Alle ausser dem gesteuerten Spieler in die Ecken und ohne Ball, damit nichts stört.
+
+    Mit frozen stehen die Computerspieler still (auch die Torhüter), sonst laufen sie nach ihrer Logik weiter.
+    """
+    for p in match.players:
+        if p is not match.controlled:
+            p.pos = Vector2(fb.PITCH.left + 30 + p.index * 25, fb.PITCH.top + 8 if p.team == fb.BLUE else fb.PITCH.bottom - 8)
+            p.vel = Vector2()
+    if frozen:
+        match.ai_velocity = lambda p, dt: Vector2()
+    match.carrier = None
+    match.ball.vel = Vector2()
+
+
+def step(match, seconds, controls=None):
+    for _ in range(round(seconds / fb.STEP)):
+        match.update(fb.STEP, controls)
+
+
+def give_ball(match, player):
+    match.controlled = player
+    match.carrier = player
+    match.ball.pos = player.pos + player.facing * fb.CARRY_DIST
+
+
+@pytest.fixture
+def match():
+    m = play_match()
+    m.update_chasers()
+    return m
+
+
+# ---------------------------------------------------------------- Aufstellung und Anstoss
+
+
+def test_five_players_per_team_with_one_keeper_each(match):
+    for team in (fb.BLUE, fb.RED):
+        players = match.players_of(team)
+        assert len(players) == 5 and sum(p.keeper for p in players) == 1
+
+
+def test_kickoff_blue_front_player_has_the_ball_and_is_controlled():
+    m = fb.Match(NoRandom())
+    assert m.state == 'kickoff' and m.carrier is m.controlled
+    assert m.carrier.team == fb.BLUE and m.carrier.index == 4
+    assert m.ball.pos == m.carrier.pos + m.carrier.facing * fb.CARRY_DIST
+
+
+def test_kickoff_pause_ends_and_play_starts():
+    m = fb.Match(NoRandom())
+    step(m, fb.KICKOFF_PAUSE + 0.1)
+    assert m.state == 'play'
+
+
+def test_nobody_moves_during_the_kickoff_pause():
+    m = fb.Match(NoRandom())
+    before = [Vector2(p.pos) for p in m.players]
+    step(m, 0.5, Controls(move=Vector2(1, 0)))
+    assert [p.pos for p in m.players] == before
+
+
+def test_teams_start_on_their_own_half():
+    m = fb.Match(NoRandom())
+    assert all(p.pos.x < fb.PITCH.centerx + 5 for p in m.players_of(fb.BLUE))
+    assert all(p.pos.x > fb.PITCH.centerx - 5 for p in m.players_of(fb.RED))
+
+
+# ---------------------------------------------------------------- Laufen und Ball am Fuss
+
+
+def test_player_with_ball_is_slower_than_without(match):
+    p = match.controlled
+    clear_field(match)
+    p.pos = Vector2(100, 100)
+    step(match, 1.0, Controls(move=Vector2(1, 0)))
+    free_distance = p.pos.x - 100
+    p.pos, p.vel = Vector2(100, 100), Vector2()
+    give_ball(match, p)
+    step(match, 1.0, Controls(move=Vector2(1, 0)))
+    ball_distance = p.pos.x - 100
+    assert ball_distance < free_distance * 0.95
+
+
+def test_ball_sticks_to_the_player_while_running(match):
+    p = match.controlled
+    clear_field(match)
+    p.pos = Vector2(100, 100)
+    give_ball(match, p)
+    step(match, 1.0, Controls(move=Vector2(0, 1)))
+    assert match.carrier is p
+    assert (match.ball.pos - p.pos).length() == pytest.approx(fb.CARRY_DIST, abs=0.01)
+
+
+def test_ball_stays_in_front_of_the_direction_of_travel(match):
+    p = match.controlled
+    clear_field(match)
+    p.pos = Vector2(150, 100)
+    give_ball(match, p)
+    step(match, 0.5, Controls(move=Vector2(-1, 0)))
+    assert match.ball.pos.x < p.pos.x
+
+
+def test_diagonal_movement_is_not_faster(match):
+    p = match.controlled
+    clear_field(match)
+    p.pos = Vector2(100, 100)
+    step(match, 1.0, Controls(move=Vector2(1, 1)))
+    assert (p.pos - Vector2(100, 100)).length() < fb.SPEED_FREE * 1.05
+
+
+def test_player_cannot_leave_the_pitch(match):
+    p = match.controlled
+    clear_field(match)
+    step(match, 8.0, Controls(move=Vector2(-1, -1)))
+    assert fb.PITCH.left <= p.pos.x and fb.PITCH.top <= p.pos.y
+
+
+# ---------------------------------------------------------------- Schiessen und Passen
+
+
+def test_shoot_kicks_in_facing_direction_at_shot_speed(match):
+    p = match.controlled
+    clear_field(match)
+    p.pos, p.facing = Vector2(100, 100), Vector2(0, 1)
+    give_ball(match, p)
+    match.update(fb.STEP, Controls(shoot_pressed=True, shoot_held=True))
+    assert match.carrier is None
+    direction = match.ball.vel.normalize()
+    assert direction.y > 0.99
+    assert match.ball.speed == pytest.approx(fb.SHOOT_SPEED, rel=0.05)
+
+
+def test_pass_is_slower_than_shot(match):
+    p = match.controlled
+    clear_field(match)
+    p.pos, p.facing = Vector2(100, 100), Vector2(1, 0)
+    give_ball(match, p)
+    match.update(fb.STEP, Controls(pass_pressed=True, pass_held=True))
+    assert match.carrier is None
+    assert match.ball.speed == pytest.approx(fb.PASS_SPEED, rel=0.05) and fb.PASS_SPEED < fb.SHOOT_SPEED
+
+
+def test_kick_without_ball_does_nothing(match):
+    clear_field(match)
+    match.controlled.pos = Vector2(100, 100)
+    match.ball.pos = Vector2(300, 150)
+    step(match, 0.3, Controls(shoot_pressed=True))
+    assert match.ball.speed == 0
+
+
+def test_press_slightly_before_getting_the_ball_still_counts(match):
+    p = match.controlled
+    clear_field(match)
+    p.pos, p.facing = Vector2(100, 100), Vector2(1, 0)
+    match.ball.pos = p.pos + Vector2(12, 0)  # Ball rollt langsam auf den Spieler zu, er ist in etwa 0,1 s da
+    match.ball.vel = Vector2(-60, 0)
+    match.update(fb.STEP, Controls(shoot_pressed=True))
+    step(match, 0.3)
+    assert match.ball.speed > 100  # nach der Annahme wurde sofort geschossen
+
+
+def test_shooter_cannot_pick_the_ball_up_again_immediately(match):
+    p = match.controlled
+    clear_field(match)
+    p.pos, p.facing = Vector2(100, 100), Vector2(1, 0)
+    give_ball(match, p)
+    match.update(fb.STEP, Controls(pass_pressed=True))
+    step(match, 0.1)
+    assert match.carrier is None
+
+
+def test_ball_slows_down_and_stops(match):
+    clear_field(match)
+    match.controlled.pos = Vector2(40, 40)
+    match.ball.pos, match.ball.vel = Vector2(150, 120), Vector2(100, 0)
+    step(match, 1.0)
+    assert 0 < match.ball.speed < 60
+    step(match, 12.0)
+    assert match.ball.speed == 0
+
+
+def test_pass_reaches_teammate_who_takes_over_control(match):
+    clear_field(match)
+    passer = match.controlled
+    mate = match.players_of(fb.BLUE, field_only=True)[1]
+    passer.pos, passer.facing = Vector2(100, 120), Vector2(1, 0)
+    mate.pos = Vector2(180, 120)
+    give_ball(match, passer)
+    match.update(fb.STEP, Controls(pass_pressed=True))
+    step(match, 1.5)
+    assert match.carrier is mate and match.controlled is mate
+
+
+# ---------------------------------------------------------------- Kurve
+
+
+def curved_shot(hold, stick):
+    """Schuss nach rechts, danach wird der Stick seitlich gehalten. Gibt die Ballrichtung nach einer Weile zurück."""
+    m = play_match()
+    clear_field(m)
+    p = m.controlled
+    p.pos, p.facing = Vector2(60, 120), Vector2(1, 0)
+    give_ball(m, p)
+    m.update(fb.STEP, Controls(shoot_pressed=True, shoot_held=True))
+    step(m, 0.5, Controls(move=stick, shoot_held=hold))
+    return m.ball.vel
+
+
+def test_holding_shoot_and_steering_down_bends_the_ball_down():
+    vel = curved_shot(hold=True, stick=Vector2(0, 1))
+    assert vel.y > 20 and vel.x > 0
+
+
+def test_steering_up_bends_the_ball_up():
+    vel = curved_shot(hold=True, stick=Vector2(0, -1))
+    assert vel.y < -20
+
+
+def test_no_curve_when_the_shoot_button_is_released():
+    vel = curved_shot(hold=False, stick=Vector2(0, 1))
+    assert abs(vel.y) < 1e-6
+
+
+def test_no_curve_without_sideways_steering():
+    vel = curved_shot(hold=True, stick=Vector2(1, 0))  # Stick in Flugrichtung: keine Kurve
+    assert abs(vel.y) < 1e-6
+
+
+def test_curve_keeps_the_speed_apart_from_normal_friction():
+    straight = curved_shot(hold=False, stick=Vector2(0, 1))
+    curved = curved_shot(hold=True, stick=Vector2(0, 1))
+    assert curved.length() == pytest.approx(straight.length(), rel=0.01)
+
+
+def test_curve_ends_after_its_time_window():
+    m = play_match()
+    clear_field(m)
+    p = m.controlled
+    p.pos, p.facing = Vector2(60, 120), Vector2(1, 0)
+    give_ball(m, p)
+    m.update(fb.STEP, Controls(shoot_pressed=True, shoot_held=True))
+    step(m, fb.CURVE_TIME + 0.3, Controls(move=Vector2(0, 1), shoot_held=True))
+    angle_before = m.ball.vel.angle_to(Vector2(1, 0))
+    step(m, 0.2, Controls(move=Vector2(0, 1), shoot_held=True))
+    assert m.ball.vel.angle_to(Vector2(1, 0)) == pytest.approx(angle_before, abs=0.5)
+
+
+def test_pass_can_be_curved_with_the_pass_button():
+    m = play_match()
+    clear_field(m)
+    p = m.controlled
+    p.pos, p.facing = Vector2(60, 120), Vector2(1, 0)
+    give_ball(m, p)
+    m.update(fb.STEP, Controls(pass_pressed=True, pass_held=True))
+    step(m, 0.4, Controls(move=Vector2(0, 1), pass_held=True))
+    assert m.ball.vel.y > 10
+
+
+def test_kicker_stays_controlled_while_bending_the_ball():
+    m = play_match()
+    clear_field(m)
+    p = m.controlled
+    p.pos, p.facing = Vector2(150, 120), Vector2(1, 0)
+    other = m.players_of(fb.BLUE, field_only=True)[1]
+    give_ball(m, p)
+    m.update(fb.STEP, Controls(shoot_pressed=True, shoot_held=True))
+    other.pos = m.ball.pos + Vector2(30, 0)  # ein Mitspieler ist plötzlich näher am Ball
+    step(m, 0.2, Controls(move=Vector2(0, 1), shoot_held=True))
+    assert m.controlled is p
+
+
+# ---------------------------------------------------------------- Tore und Linien
+
+
+def test_ball_into_the_right_goal_scores_for_blue(match):
+    clear_field(match)
+    match.controlled.pos = Vector2(40, 40)
+    match.ball.pos, match.ball.vel = Vector2(fb.PITCH.right - 10, fb.PITCH.centery), Vector2(150, 0)
+    step(match, 0.3)
+    assert match.score == [1, 0] and match.state == 'goal' and match.last_scorer == fb.BLUE
+
+
+def test_ball_into_the_left_goal_scores_for_red(match):
+    clear_field(match)
+    match.controlled.pos = Vector2(100, 40)
+    match.ball.pos, match.ball.vel = Vector2(fb.PITCH.left + 10, fb.PITCH.centery), Vector2(-150, 0)
+    step(match, 0.3)
+    assert match.score == [0, 1] and match.last_scorer == fb.RED
+
+
+def test_ball_beside_the_goal_bounces_back(match):
+    clear_field(match)
+    match.controlled.pos = Vector2(100, 40)
+    match.ball.pos, match.ball.vel = Vector2(fb.PITCH.right - 10, fb.GOAL_TOP - 15), Vector2(150, 0)
+    step(match, 0.3)
+    assert match.score == [0, 0] and match.ball.vel.x < 0
+
+
+def test_ball_bounces_off_the_sidelines_and_stays_inside(match):
+    clear_field(match)
+    match.controlled.pos = Vector2(40, 40)
+    match.ball.pos, match.ball.vel = Vector2(200, fb.PITCH.top + 5), Vector2(0, -120)
+    step(match, 0.5)
+    assert match.ball.vel.y > 0 and match.ball.pos.y >= fb.PITCH.top
+
+
+def test_after_a_goal_the_conceding_team_kicks_off(match):
+    clear_field(match)
+    match.controlled.pos = Vector2(40, 40)
+    match.ball.pos, match.ball.vel = Vector2(fb.PITCH.right - 10, fb.PITCH.centery), Vector2(150, 0)
+    step(match, fb.GOAL_PAUSE + 0.6)
+    assert match.state == 'kickoff'
+    assert match.carrier.team == fb.RED and match.carrier.index == 4
+    assert match.ball.pos.distance_to(Vector2(fb.PITCH.center)) < 12
+    assert match.controlled.team == fb.BLUE and not match.controlled.keeper
+
+
+def test_score_text_and_result(match):
+    match.score = [2, 1]
+    assert match.result_text() == 'Blau gewinnt 2:1'
+    match.score = [0, 3]
+    assert match.result_text() == 'Rot gewinnt 3:0'
+    match.score = [1, 1]
+    assert match.result_text() == 'Unentschieden 1:1'
+
+
+# ---------------------------------------------------------------- Ballannahme und Zweikampf
+
+
+def test_player_picks_up_a_slow_ball_nearby(match):
+    clear_field(match)
+    p = match.controlled
+    p.pos = Vector2(100, 100)
+    match.ball.pos = p.pos + Vector2(5, 0)
+    step(match, 0.1)
+    assert match.carrier is p
+
+
+def test_fast_shot_is_deflected_by_a_field_player_instead_of_caught(match):
+    clear_field(match)
+    p = match.players_of(fb.RED, field_only=True)[0]
+    p.pos = Vector2(200, 100)
+    match.controlled.pos = Vector2(40, 40)
+    match.ball.pos, match.ball.vel = Vector2(190, 100), Vector2(fb.SHOOT_SPEED, 0)
+    step(match, 0.1)
+    assert match.carrier is None and match.ball.speed < fb.SHOOT_SPEED * 0.5 and match.ball.last_kicker is p
+
+
+def test_keeper_catches_a_slow_ball(match):
+    clear_field(match)
+    keeper = match.players_of(fb.RED)[0]
+    keeper.pos = Vector2(fb.PITCH.right - 10, fb.PITCH.centery)
+    match.controlled.pos = Vector2(40, 40)
+    match.ball.pos, match.ball.vel = keeper.pos - Vector2(20, 0), Vector2(60, 0)
+    step(match, 0.6)
+    assert match.carrier is keeper
+
+
+def test_keeper_cannot_be_tackled(match):
+    clear_field(match)
+    keeper = match.players_of(fb.BLUE)[0]
+    opp = match.players_of(fb.RED, field_only=True)[0]
+    keeper.pos = Vector2(fb.PITCH.left + 10, fb.PITCH.centery)
+    opp.pos = keeper.pos + Vector2(3, 0)
+    match.controlled = match.players_of(fb.BLUE, field_only=True)[0]
+    match.carrier = keeper
+    step(match, 0.2)
+    assert match.carrier is keeper
+
+
+def test_tackle_takes_the_ball_when_it_succeeds():
+    m = play_match(AlwaysRandom())
+    clear_field(m)
+    p = m.controlled
+    opp = m.players_of(fb.RED, field_only=True)[0]
+    p.pos, opp.pos = Vector2(150, 120), Vector2(153, 120)
+    give_ball(m, p)
+    m.resolve_possession()
+    assert m.carrier is opp
+
+
+def test_tackle_fails_when_unlucky_and_has_a_cooldown():
+    m = play_match(NoRandom())
+    clear_field(m)
+    p = m.controlled
+    opp = m.players_of(fb.RED, field_only=True)[0]
+    p.pos, opp.pos = Vector2(150, 120), Vector2(153, 120)
+    give_ball(m, p)
+    m.resolve_possession()
+    assert m.carrier is p and opp.tackle_cd > 0
+
+
+def test_control_switches_to_the_blue_player_nearest_to_the_ball(match):
+    clear_field(match)
+    blues = match.players_of(fb.BLUE, field_only=True)
+    far, near = blues[0], blues[1]
+    far.pos, near.pos = Vector2(40, 40), Vector2(200, 120)
+    match.controlled = far
+    match.ball.pos = Vector2(210, 120)
+    step(match, 0.2)
+    assert match.controlled is near
+
+
+def test_keeper_is_never_controlled(match):
+    clear_field(match)
+    keeper = match.players_of(fb.BLUE)[0]
+    keeper.pos = Vector2(fb.PITCH.left + 8, fb.PITCH.centery)
+    match.ball.pos = keeper.pos + Vector2(3, 0)
+    step(match, 0.5)
+    assert not match.controlled.keeper
+
+
+# ---------------------------------------------------------------- Spielzeit und Computer
+
+
+def test_match_ends_when_the_time_is_up():
+    m = fb.Match(NoRandom(), seconds=2)
+    step(m, 4.0)
+    assert m.state == 'over' and m.time_left == 0
+    before = list(m.score)
+    step(m, 1.0)
+    assert m.score == before
+
+
+def test_clock_text():
+    m = fb.Match(NoRandom(), seconds=125)
+    assert m.clock_text() == '2:05'
+    m.time_left = 59.2
+    assert m.clock_text() == '1:00'
+
+
+def test_computer_plays_a_whole_match_without_errors_and_stays_on_the_pitch():
+    m = fb.Match(random.Random(7), seconds=60)
+    controls = Controls(move=Vector2(0.5, 0.2))
+    for _ in range(60 * 200):  # Anstoss- und Torpausen zählen nicht zur Spielzeit
+        if m.state == 'over':
+            break
+        m.update(fb.STEP, controls)
+        for p in m.players:
+            assert fb.PITCH.left <= p.pos.x <= fb.PITCH.right and fb.PITCH.top <= p.pos.y <= fb.PITCH.bottom
+        assert fb.PITCH.left - fb.GOAL_DEPTH - 1 <= m.ball.pos.x <= fb.PITCH.right + fb.GOAL_DEPTH + 1
+        assert fb.PITCH.top - 1 <= m.ball.pos.y <= fb.PITCH.bottom + 1
+    assert m.state == 'over'
+
+
+def test_computer_teams_score_and_shoot():
+    """Wenn niemand die Spieler steuert, fallen in einem Spiel Tore (die Computerspieler greifen wirklich an)."""
+    class AllComputer(fb.Match):
+        def update_controlled(self, dt):
+            self.controlled = None
+
+        def handle_human_kick(self, dt, controls):
+            pass
+
+    m = AllComputer(random.Random(1), seconds=120)
+    for _ in range(60 * 125):
+        m.update(fb.STEP)
+    assert sum(m.score) >= 2
+
+
+def test_keeper_catches_and_passes_the_ball_back_into_play():
+    m = play_match(random.Random(2))
+    clear_field(m, frozen=False)
+    keeper = m.players_of(fb.RED)[0]
+    keeper.pos = Vector2(fb.PITCH.right - 8, fb.PITCH.centery)
+    mate = m.players_of(fb.RED, field_only=True)[0]
+    mate.pos = Vector2(fb.PITCH.right - 120, fb.PITCH.centery)
+    m.controlled.pos = Vector2(40, 40)
+    m.carrier = keeper
+    step(m, 1.3)
+    assert m.carrier is None and m.ball.speed > 50 and m.ball.last_kicker is keeper
+
+
+# ---------------------------------------------------------------- Eingabe
+
+
+def key_event(key):
+    return pygame.event.Event(pygame.KEYDOWN, key=key)
+
+
+@pytest.fixture
+def inp(app):
+    return fb.Input()
+
+
+def test_input_maps_shoot_and_pass_keys_once(inp):
+    inp.handle_event(key_event(pygame.K_x))
+    inp.handle_event(key_event(pygame.K_c))
+    first = inp.read()
+    assert first.shoot_pressed and first.pass_pressed
+    second = inp.read()
+    assert not second.shoot_pressed and not second.pass_pressed  # nur für genau einen Aufruf
+
+
+@pytest.mark.parametrize("key,field", [(pygame.K_SPACE, "shoot_pressed"), (pygame.K_j, "shoot_pressed"), (pygame.K_k, "pass_pressed")])
+def test_input_alternative_keys(inp, key, field):
+    inp.handle_event(key_event(key))
+    assert getattr(inp.read(), field)
+
+
+def test_input_gamepad_buttons(inp):
+    inp.handle_event(pygame.event.Event(pygame.JOYBUTTONDOWN, button=1))
+    inp.handle_event(pygame.event.Event(pygame.JOYBUTTONDOWN, button=0))
+    controls = inp.read()
+    assert controls.shoot_pressed and controls.pass_pressed
+
+
+def test_input_without_keys_has_no_movement(inp):
+    controls = inp.read()
+    assert controls.move == Vector2() and not controls.shoot_held
+
+
+# ---------------------------------------------------------------- Fenster
+
+
+@pytest.fixture
+def app():
+    application = fb.FussballApp(scale=2, seed=1)
+    yield application
+    pygame.quit()
+
+
+def test_app_draws_menu_match_goal_and_final_whistle(app):
+    app.draw()
+    app.new_match()
+    app.draw()
+    app.paused = True
+    app.draw()
+    app.paused = False
+    app.match.state = 'goal'
+    app.match.last_scorer = fb.RED
+    app.draw()
+    app.match.state = 'over'
+    app.draw()
+
+
+def test_app_enter_starts_a_match_and_p_pauses(app):
+    assert app.mode == 'menu'
+    app.handle_event(key_event(pygame.K_RETURN))
+    assert app.mode == 'play' and app.match is not None
+    app.handle_event(key_event(pygame.K_p))
+    assert app.paused
+    app.handle_event(key_event(pygame.K_p))
+    assert not app.paused
+
+
+def test_app_enter_during_the_match_does_not_restart_it(app):
+    app.new_match()
+    match = app.match
+    app.handle_event(key_event(pygame.K_RETURN))
+    assert app.match is match
+    match.state = 'over'
+    app.handle_event(key_event(pygame.K_RETURN))
+    assert app.match is not match and app.match.state == 'kickoff'
+
+
+def test_app_escape_quits(app):
+    app.handle_event(key_event(pygame.K_ESCAPE))
+    assert not app.running
+
+
+def test_app_step_advances_the_match_in_fixed_steps(app):
+    app.new_match()
+    app.step(0.05)  # ein Bild dauert höchstens 0,05 s Spielzeit, auch wenn der Computer einmal hängt
+    assert app.match.state == 'kickoff' and app.match.timer < fb.KICKOFF_PAUSE
+    for _ in range(25):
+        app.step(0.05)
+    assert app.match.state == 'play'
+    app.step(5.0)  # ein langer Hänger wird auf 0,05 s begrenzt
+    assert app.match.time_left > fb.MATCH_SECONDS - 0.2
+
+
+def test_paused_game_does_not_advance(app):
+    app.new_match()
+    app.paused = True
+    app.step(1.0)
+    assert app.match.timer == fb.KICKOFF_PAUSE
+
+
+def test_choose_scale_fits_the_screen(app):
+    assert 1 <= fb.choose_scale() <= 6

@@ -372,14 +372,49 @@ def test_player_picks_up_a_slow_ball_nearby(match):
     assert match.carrier is p
 
 
-def test_fast_shot_is_deflected_by_a_field_player_instead_of_caught(match):
-    clear_field(match)
-    p = match.players_of(fb.RED, field_only=True)[0]
+def shot_past_player(rng, offset):
+    """Ein Rot steht bei (200,100), ein harter Schuss fliegt im Abstand offset an ihm vorbei."""
+    m = play_match(rng)
+    clear_field(m)
+    p = m.players_of(fb.RED, field_only=True)[0]
     p.pos = Vector2(200, 100)
-    match.controlled.pos = Vector2(40, 40)
-    match.ball.pos, match.ball.vel = Vector2(190, 100), Vector2(fb.SHOOT_SPEED, 0)
-    step(match, 0.1)
-    assert match.carrier is None and match.ball.speed < fb.SHOOT_SPEED * 0.5 and match.ball.last_kicker is p
+    m.controlled.pos = Vector2(40, 40)
+    m.ball.pos, m.ball.vel = Vector2(180, 100 + offset), Vector2(fb.SHOOT_SPEED, 0)
+    m.ball.last_kicker = m.controlled
+    step(m, 0.2)
+    return m, p
+
+
+def test_fast_shot_straight_at_a_field_player_can_be_deflected_not_caught():
+    m, p = shot_past_player(AlwaysRandom(), 0)
+    assert m.carrier is None and m.ball.speed < fb.SHOOT_SPEED * 0.5 and m.ball.last_kicker is p
+
+
+def test_fast_shot_straight_at_a_field_player_can_also_get_through():
+    m, p = shot_past_player(NoRandom(), 0)
+    assert m.carrier is None and m.ball.speed > fb.SHOOT_SPEED * 0.8 and m.ball.pos.x > 210
+
+
+def test_fast_shot_passing_beside_a_field_player_is_not_touched():
+    m, p = shot_past_player(AlwaysRandom(), 6)  # 6 Pixel daneben: für harte Schüsse ist das vorbei
+    assert m.carrier is None and m.ball.speed > fb.SHOOT_SPEED * 0.7 and m.ball.last_kicker is not p
+
+
+def test_a_shot_can_only_be_touched_once_by_the_same_player():
+    m, p = shot_past_player(AlwaysRandom(), 0)
+    assert p in m.ball.tested
+
+
+def test_pass_speed_ball_is_still_taken_over_easily_nearby():
+    m = play_match(NoRandom())
+    clear_field(m)
+    p = m.players_of(fb.BLUE, field_only=True)[1]
+    p.pos = Vector2(200, 100)
+    m.controlled = p
+    m.ball.pos, m.ball.vel = Vector2(190, 103), Vector2(fb.PASS_SPEED, 0)
+    m.ball.last_kicker = m.players_of(fb.BLUE, field_only=True)[2]
+    step(m, 0.15)
+    assert m.carrier is p
 
 
 def test_keeper_catches_a_slow_ball(match):
@@ -554,10 +589,10 @@ def test_only_the_first_defender_presses_and_keeps_a_distance():
     m = play_match(NoRandom())
     clear_field(m, frozen=False)
     carrier = m.controlled
-    carrier.pos = Vector2(200, 120)
+    carrier.pos = Vector2(300, 140)
     give_ball(m, carrier)
     reds = m.players_of(fb.RED, field_only=True)
-    for r, (x, y) in zip(reds, [(240, 110), (250, 130), (270, 60), (270, 180)]):
+    for r, (x, y) in zip(reds, [(340, 130), (350, 150), (370, 80), (370, 200)]):
         r.pos = Vector2(x, y)
     m.update_chasers()
     first, second = m.chasers[fb.RED]

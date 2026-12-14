@@ -21,6 +21,8 @@ Aufruf:
   python3 netatmo/netatmo_download.py                 neue Werte laden
   python3 netatmo/netatmo_download.py --seit 2022-01-01   (einmalig) Verlauf ab einem Datum nachladen
   python3 netatmo/netatmo_download.py --geraete       nur die gefundenen Geräte und Module anzeigen
+  python3 netatmo/netatmo_download.py --nur-batterien nur den Batteriestand speichern (eine API-Anfrage, für den
+                                                      6-Stunden-Job im Monitoring)
 
 Exit-Code 0 = alles OK, 1 = mindestens eine Messreihe oder die NAS-Kopie ist fehlgeschlagen (der Rest ist trotzdem gespeichert).
 """
@@ -225,10 +227,29 @@ def lade_reihe(api: Netatmo, ordner: Path, seit: datetime | None, abfrage) -> in
     return neu
 
 
+def nur_batterien(api: Netatmo) -> int:
+    """Nur die Momentaufnahme der Batterien (getstationsdata) speichern und aufs NAS kopieren."""
+    try:
+        module = [m for dev in api.get("getstationsdata").get("devices", []) for m in dev.get("modules", [])]
+        print(f"Batterien: {speichere_batterien(module)} neue Werte")
+        for mod in module:
+            print(f"  {mod.get('module_name')}: {mod.get('battery_percent')} % ({mod.get('battery_vp')} mV)")
+    except (NetatmoFehler, requests.RequestException, OSError) as e:
+        print(f"FEHLER: Batterien: {e}")
+        return 1
+    kopiert, nas_fehler = nas_abgleich(DATEN, "netatmo")
+    print(f"{api.anfragen} API-Anfragen, {kopiert} Datei(en) aufs NAS kopiert")
+    if nas_fehler:
+        print(f"FEHLER: {nas_fehler}")
+        return 1
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--seit", help="Verlauf ab diesem Datum laden (JJJJ-MM-TT)")
     ap.add_argument("--geraete", action="store_true", help="nur Geräte und Module anzeigen")
+    ap.add_argument("--nur-batterien", action="store_true", help="nur den Batteriestand der Module speichern")
     args = ap.parse_args()
     lock = sperre(BASE_DIR)
     if lock is None:
@@ -242,6 +263,9 @@ def main() -> int:
     except (NetatmoFehler, requests.RequestException) as e:
         print(f"FEHLER: {e}")
         return 1
+
+    if args.nur_batterien:
+        return nur_batterien(api)
 
     reihen = []  # (Bezeichnung, Ordner, Abfragefunktion)
     fehler = []

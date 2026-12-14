@@ -352,9 +352,9 @@ Nicht im Repository (stehen in `.gitignore`): `venv/`, `.idea/`, `.vs/`, `__pyca
 
 ## 9. Arbeitsweise mit Git
 
-- Repository: <https://github.com/Axji/Python>, Hauptzweig `master`.
+- Repository: <https://github.com/Axji/Python>, Hauptzweig `main` (früher `master`).
 - Änderungen laufen in der Regel über einen eigenen Branch und einen Pull Request. Kleine Einrichtungsänderungen (zum
-  Beispiel `.vscode/`) können direkt auf `master`.
+  Beispiel `.vscode/`) können direkt auf `main`.
 - Kommentare, Docstrings und Meldungen sind auf Deutsch geschrieben, mit Schweizer Schreibweise (`ss` statt `ß`).
 - Die Git-Identität ist nur für dieses Repository gesetzt (nicht global).
 

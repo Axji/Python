@@ -21,7 +21,7 @@ Warum etwas so gelöst ist, steht in [ENTSCHEIDUNGEN.md](ENTSCHEIDUNGEN.md).
 
 ## 1. Einrichtung
 
-**Voraussetzungen:** Windows, Python 3.13 (getestet mit 3.13.15), Git. Als Editor ist VS Code vorbereitet.
+**Voraussetzungen:** Windows, Python 3.14 (getestet mit 3.14.8), Git. Als Editor ist VS Code vorbereitet.
 
 ```bash
 git clone https://github.com/Axji/Python.git C:\dev\Phyton

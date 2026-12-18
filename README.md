@@ -1,6 +1,6 @@
 # Python
 
-Sammlung eigener Python-Projekte und Übungen (Python 3.13): Autorennen mit lernender KI (`CarRace/`),
+Sammlung eigener Python-Projekte und Übungen (Python 3.14): Autorennen mit lernender KI (`CarRace/`),
 Fitnesspark-Auslastung (`fitnessparks/`), Wetterdaten (`Weather/`) und kleine Skripte wie Bingo, Mandelbrot und
 Sortieralgorithmen.
 

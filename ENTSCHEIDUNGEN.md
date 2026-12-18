@@ -109,7 +109,7 @@ Park. Bei der Fehlerbehandlung steht `ValueError` vor `RequestException`.
 **Grund:** Ohne Zeitlimit kann ein Abruf ewig hängen. `requests.exceptions.JSONDecodeError` erbt von beiden Klassen, mit
 der umgekehrten Reihenfolge wäre die Meldung „kein gültiges JSON" nie erschienen.
 **Sihlcity:** Die Park-`ID` wurde von 784 auf 704 geändert, passend zur URL (`park_id=704`), mit der bisher Daten gesammelt
-wurden. Das wurde nicht ausdrücklich bestätigt.
+wurden. Am 2026-12-19 gegen die Fitnesspark-Seite geprüft: Dort ist Zürich Sihlcity die Park-ID 704, 784 gibt es nicht.
 
 ---
 
@@ -251,7 +251,13 @@ Paket (die Installation versucht zu kompilieren und schlägt fehl). `pygame-ce` 
 **Entscheidung:** Das Projekt läuft mit Python 3.14 (getestet mit 3.14.8). CI (`ci.yml`), Ruff (`target-version = "py314"`),
 `requirements.txt` und die Doku nennen 3.14. Das ersetzt E1.
 **Grund:** Die lokale `venv` und die Spiele liefen schon unter 3.14. Alle Pakete haben Wheels für 3.14, auch `pymssql` 2.4.4
-(der offene Punkt aus E1). `pip check` meldet keine Konflikte, Ruff und alle Tests laufen unter 3.14.
+(der offene Punkt aus E1; `pymssql` ist inzwischen entfernt, siehe E8). `pip check` meldet keine Konflikte, Ruff und alle Tests laufen unter 3.14.
+
+### E8 – Azure-SQL-Anbindung und `pymssql` entfernt (2026-12-19)
+**Entscheidung:** `Weather/AzureMsSql.py` ist gelöscht, `pymssql` steht nicht mehr in `requirements.txt`, und die
+Umgebungsvariablen `AZURE_SQL_*` sind aus der Doku entfernt.
+**Grund:** Die Azure-Datenbank (`AxjiDB1`) gibt es nicht mehr, und das Modul wurde nirgends aufgerufen. Damit entfällt auch ein
+Paket, das nur dafür installiert wurde.
 
 ---
 
@@ -260,9 +266,6 @@ Paket (die Installation versucht zu kompilieren und schlägt fehl). `pygame-ce` 
 | Punkt | Was fehlt | Von |
 |---|---|---|
 | Alte Commits auf GitHub | Beim GitHub Support das Löschen der gecachten Commits und der Pull-Request-Refs beantragen (A2) | Besitzer |
-| Backup mit altem Passwort | `C:\dev\Phyton_backup_vor_historie.git` löschen, sobald nichts mehr gebraucht wird | Besitzer |
-| Sihlcity-ID | Bestätigen, dass `704` (URL) richtig ist und nicht `784` | Besitzer |
-| `pymssql` | Steht in `requirements.txt`, wird aber nur von `AzureMsSql.py` genutzt, das nirgends aufgerufen wird. Entfernen oder nutzen | Besitzer |
 
 ---
 

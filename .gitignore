@@ -87,3 +87,6 @@ withings/config.ini
 withings/token.json
 .nas_abgleich.json
 .lauf.lock
+
+# Logs von Nachlade-Läufen (lokal)
+logs/

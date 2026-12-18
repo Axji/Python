@@ -221,7 +221,7 @@ Alternative.
 
 ### E3 – Änderungen über Branch und Pull Request (seit 2026-09-30)
 **Entscheidung:** Inhaltliche Änderungen laufen über einen eigenen Branch und einen Pull Request, den der Besitzer auf
-GitHub selbst mergt. Kleine Einrichtungsänderungen dürfen direkt auf `master`.
+GitHub selbst mergt. Kleine Einrichtungsänderungen dürfen direkt auf `main`.
 **Grund:** Der Pull Request ist der Moment zum Prüfen. Bis PR #9 sind die Änderungen so jeweils einzeln nachvollziehbar
 geblieben.
 

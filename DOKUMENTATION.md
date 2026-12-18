@@ -36,7 +36,7 @@ Alle Skripte werden mit dem Python aus der `venv` gestartet, zum Beispiel:
 .\venv\Scripts\python.exe Bingo.py
 ```
 
-**Pakete** (`requirements.txt`): `requests`, `numpy`, `pillow`, `pygame-ce`, `pymssql`. Alles andere (SQLite, CSV, Tkinter)
+**Pakete** (`requirements.txt`): `requests`, `numpy`, `pillow`, `pygame-ce`. Alles andere (SQLite, CSV, Tkinter)
 gehört zur Standardbibliothek von Python.
 
 **pygame-ce statt pygame:** Das Projekt nutzt `pygame-ce` (der gepflegte Fork). Im Code bleibt `import pygame` unverändert. `pygame` und
@@ -249,7 +249,6 @@ STAC-API von data.geo.admin.ch.
   `py Weather	emperatur_report.py --open` (nach `GetWeatherData.py`).
 - `Init/PrepareDB.py`: legt nur die Datenbank und die Tabellen an, ohne Abruf.
 - `SqlLiteWD.py`: Klasse zum Schreiben in die SQLite-Datenbank, auch als `with`-Block nutzbar.
-- `AzureMsSql.py`: Verbindung zu Azure SQL über Umgebungsvariablen (siehe Abschnitt 8).
 - `config.ini`: Adresse der API, Datensätze, Dateiendung der Monatsdateien (`_m.csv`), Datenordner und Pause.
 
 ---
@@ -337,14 +336,8 @@ Monaten, provisorische Monate sind im Monatsdiagramm blasser. Tests: `tests/test
 
 ## 8. Konfiguration und Geheimnisse
 
-Zugangsdaten stehen **nie** im Code und nie im Repository. Sie werden aus Umgebungsvariablen gelesen:
-
-| Variable | Verwendet in | Bedeutung |
-|---|---|---|
-| `AZURE_SQL_SERVER` | `Weather/AzureMsSql.py` | Servername |
-| `AZURE_SQL_USER` | `Weather/AzureMsSql.py` | Benutzer |
-| `AZURE_SQL_PASSWORD` | `Weather/AzureMsSql.py` | Passwort |
-| `AZURE_SQL_DATABASE` | `Weather/AzureMsSql.py` | optional, sonst `AxjiDB1` |
+Zugangsdaten stehen **nie** im Code und nie im Repository. Zurzeit braucht kein Skript Zugangsdaten (die Azure-SQL-Anbindung wurde
+entfernt, siehe E8). Käme wieder eines dazu, werden sie aus Umgebungsvariablen oder einer `.env` gelesen, die nicht ins Repository gehört.
 
 Nicht im Repository (stehen in `.gitignore`): `venv/`, `.idea/`, `.vs/`, `__pycache__/`, `.env`, `*.db`, `data/` und
 `CarRace/brains/`, `Weather/daten/` und `electricity/daten/`.

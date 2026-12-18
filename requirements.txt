@@ -1,6 +1,5 @@
-# Python 3.13 (getestet mit 3.13.15)
+# Python 3.14 (getestet mit 3.14.8)
 requests>=2.34,<3
 numpy>=2.5,<3
 pillow>=12.3,<13
 pygame-ce>=2.5.8,<3
-pymssql>=2.4,<3

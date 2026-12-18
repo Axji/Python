@@ -109,7 +109,7 @@ Park. Bei der Fehlerbehandlung steht `ValueError` vor `RequestException`.
 **Grund:** Ohne Zeitlimit kann ein Abruf ewig hängen. `requests.exceptions.JSONDecodeError` erbt von beiden Klassen, mit
 der umgekehrten Reihenfolge wäre die Meldung „kein gültiges JSON" nie erschienen.
 **Sihlcity:** Die Park-`ID` wurde von 784 auf 704 geändert, passend zur URL (`park_id=704`), mit der bisher Daten gesammelt
-wurden. Das wurde nicht ausdrücklich bestätigt.
+wurden. Am 2026-12-19 gegen die Fitnesspark-Seite geprüft: Dort ist Zürich Sihlcity die Park-ID 704, 784 gibt es nicht.
 
 ---
 
@@ -210,7 +210,7 @@ erhalten, die Datenbank hält pro Wert den letzten Stand.
 **Grund:** Die alte `venv` nutzte Python 3.9, dessen Support laut Python-Releaseplan Ende 2025 endete. Aktuelles pandas
 und numpy brauchen mindestens Python 3.11 bzw. 3.12. Alle Pakete installieren sich auf 3.13, `pip check` meldet keine
 Konflikte.
-**Status:** Python 3.14 (3.14.7) ist verfügbar, es wurde noch nicht umgestellt (siehe Offene Punkte).
+**Status:** Abgelöst durch E7: Das Projekt läuft seit Dezember 2026 mit Python 3.14.
 
 ### E2 – VS Code mit Ruff (2026-10-03, a3a2abf)
 **Entscheidung:** Editor ist VS Code mit den Erweiterungen Python, Pylance, Ruff und Jupyter. Die Einstellungen liegen in
@@ -247,6 +247,18 @@ funktioniert weiter.
 Paket (die Installation versucht zu kompilieren und schlägt fehl). `pygame-ce` 2.5.8 liess sich unter Python 3.14 installieren.
 **Folge:** `pygame` und `pygame-ce` dürfen nicht gleichzeitig installiert sein. Bei einer bestehenden `venv` erst `pip uninstall pygame`.
 
+### E7 – Python 3.14 (2026-12-19)
+**Entscheidung:** Das Projekt läuft mit Python 3.14 (getestet mit 3.14.8). CI (`ci.yml`), Ruff (`target-version = "py314"`),
+`requirements.txt` und die Doku nennen 3.14. Das ersetzt E1.
+**Grund:** Die lokale `venv` und die Spiele liefen schon unter 3.14. Alle Pakete haben Wheels für 3.14, auch `pymssql` 2.4.4
+(der offene Punkt aus E1; `pymssql` ist inzwischen entfernt, siehe E8). `pip check` meldet keine Konflikte, Ruff und alle Tests laufen unter 3.14.
+
+### E8 – Azure-SQL-Anbindung und `pymssql` entfernt (2026-12-19)
+**Entscheidung:** `Weather/AzureMsSql.py` ist gelöscht, `pymssql` steht nicht mehr in `requirements.txt`, und die
+Umgebungsvariablen `AZURE_SQL_*` sind aus der Doku entfernt.
+**Grund:** Die Azure-Datenbank (`AxjiDB1`) gibt es nicht mehr, und das Modul wurde nirgends aufgerufen. Damit entfällt auch ein
+Paket, das nur dafür installiert wurde.
+
 ---
 
 ## Offene Punkte
@@ -254,11 +266,6 @@ Paket (die Installation versucht zu kompilieren und schlägt fehl). `pygame-ce` 
 | Punkt | Was fehlt | Von |
 |---|---|---|
 | Alte Commits auf GitHub | Beim GitHub Support das Löschen der gecachten Commits und der Pull-Request-Refs beantragen (A2) | Besitzer |
-| Backup mit altem Passwort | `C:\dev\Phyton_backup_vor_historie.git` löschen, sobald nichts mehr gebraucht wird | Besitzer |
-| Python 3.14 | Entscheiden, ob umgestellt wird. Der Versuch, es parallel zu installieren, schlug mit Fehler 1638 („andere Version bereits installiert") fehl. Vorher prüfen, ob alle Pakete (besonders `pymssql`) Wheels für 3.14 haben. `pygame-ce` läuft unter 3.14 (E6) | Besitzer |
-| Sihlcity-ID | Bestätigen, dass `704` (URL) richtig ist und nicht `784` | Besitzer |
-| Lokaler Branch | `cleanup/review-fixes` ist gemergt und auf GitHub gelöscht, lokal noch vorhanden | Besitzer |
-| `pymssql` | Steht in `requirements.txt`, wird aber nur von `AzureMsSql.py` genutzt, das nirgends aufgerufen wird. Entfernen oder nutzen | Besitzer |
 
 ---
 

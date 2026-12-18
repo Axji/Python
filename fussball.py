@@ -3,6 +3,8 @@
 Aufruf:
     python fussball.py
 
+Das Feld ist hochkant: Du spielst nach oben, die Kamera scrollt mit dem Ball und zeigt etwa das halbe Feld.
+
 Steuerung (Tastatur und Gamepad, ein angeschlossenes Gamepad wird automatisch erkannt):
     Pfeile oder WASD / Stick oder Steuerkreuz   laufen
     X, J oder Leertaste / Knopf B oder X         schiessen: der Ball fliegt sofort in Richtung des Sticks los
@@ -34,9 +36,14 @@ import pygame
 from pygame import Vector2
 
 # ---------------------------------------------------------------- Feld und Spielwerte (Pixel der kleinen Zeichenfläche)
-W, H = 384, 224                       # Zeichenfläche, wird für das Fenster vergrössert
-PITCH = pygame.Rect(16, 24, 352, 192)
-GOAL_W = 44                           # Breite des Tors
+W, H = 288, 304                       # Zeichenfläche (hochkant), wird für das Fenster vergrössert
+HUD_H = 24                            # Leiste oben mit Zeit und Spielstand
+VIEW_H = H - HUD_H                    # so viel von der Feldlänge sieht man auf einmal
+# Spiellogik: Das Feld liegt waagrecht (Länge in x, Breite in y). Gezeichnet wird es um 90° gedreht: Blau greift nach oben an,
+# und die Kamera scrollt mit dem Ball der Länge nach durch das Feld.
+PITCH = pygame.Rect(20, 24, 560, 240)  # Länge 560 (doppelt so lang wie vorher), Breite 240
+GOAL_W = 52                           # Breite des Tors
+BOX_DEPTH, BOX_HALF = 48, 56          # Strafraum: Tiefe und halbe Breite (der Torwart bleibt darin)
 GOAL_DEPTH = 10                       # Tiefe des Netzes hinter der Linie
 GOAL_TOP = PITCH.centery - GOAL_W // 2
 GOAL_BOTTOM = PITCH.centery + GOAL_W // 2
@@ -48,9 +55,9 @@ MATCH_SECONDS = 180
 KICKOFF_PAUSE = 1.2                   # Sekunden Stillstand vor dem Anstoss
 GOAL_PAUSE = 2.5                      # Sekunden Jubel nach einem Tor
 
-SPEED_FREE = 62.0                     # Lauftempo ohne Ball (Pixel pro Sekunde)
-SPEED_BALL = 52.0                     # mit Ball etwas langsamer
-AI_FACTOR = 0.85                      # Computerspieler sind etwas langsamer als du
+SPEED_FREE = 70.0                     # Lauftempo ohne Ball (Pixel pro Sekunde)
+SPEED_BALL = 58.0                     # mit Ball etwas langsamer
+AI_FACTOR = 0.95                      # Computerspieler sind etwas langsamer als du
 ACCEL = 420.0
 CARRY_DIST = 6.0                      # Abstand des Balls vor dem Spieler
 PICKUP_R = 6.5
@@ -83,21 +90,25 @@ COMMIT_TIME = 0.7                     # so lange läuft er dann direkt auf den B
 REACTION = (0.2, 0.4)                 # so lange (Sekunden) behalten Computerspieler ihr Laufziel, danach wird neu entschieden
 AI_PASS_ERROR = 10.0                  # Fehler (Grad) bei Pässen des Computers
 AI_SHOOT_ERROR = 8.0                  # Fehler (Grad) bei Schüssen des Computers
+SHOT_BLOCK_R = 3.5                    # so dicht muss ein Schuss an einem Feldspieler vorbeifliegen, damit er ihn berühren kann
+SHOT_BLOCK_CHANCE = 0.6               # Chance, dass er ihn dann abfälscht (nur einmal pro Schuss und Spieler)
 AI_TOUCH_ERROR = 0.5                  # Ballverlust pro Sekunde, wenn ein Computerspieler am Ball bedrängt wird
-SHOOT_RANGE = 110.0                   # aus dieser Entfernung schiessen Computerspieler aufs Tor
+SHOOT_RANGE = 150.0                   # aus dieser Entfernung schiessen Computerspieler aufs Tor
 INPUT_BUFFER = 0.15                   # ein kurz vor der Ballannahme gedrückter Schuss/Pass zählt noch
 DEADZONE = 0.25
 
 BLUE, RED = 0, 1
 HUMAN_TEAM = BLUE
 # Aufstellung: (Anteil der Feldlänge von der eigenen Torlinie, Anteil der Feldbreite). Index 0 ist der Torwart.
-FORMATION = [(0.03, 0.5), (0.20, 0.5), (0.42, 0.22), (0.42, 0.78), (0.62, 0.5)]
+FORMATION = [(0.03, 0.5), (0.20, 0.5), (0.42, 0.22), (0.42, 0.78), (0.62, 0.5)]  # (Anteil der Feldlänge, Anteil der Breite)
 KICKOFF_FRONT_X = 0.47                # der vorderste Spieler steht beim Anstoss an der Mittellinie
 
 # Farben
 GRASS_DARK, GRASS_LIGHT, OUTSIDE = (53, 131, 53), (58, 138, 58), (31, 90, 42)
 LINE = (232, 240, 224)
 HUD_BG = (20, 48, 28)
+MARGIN_X = (W - PITCH.h) // 2         # linker Rand neben dem Feld auf der Zeichenfläche
+VIEW_CY = HUD_H + VIEW_H / 2          # Bildmitte (senkrecht) des Spielfeld-Ausschnitts
 TEAM_COLORS = {BLUE: (42, 91, 215), RED: (214, 69, 61)}
 KEEPER_COLORS = {BLUE: (245, 208, 32), RED: (255, 138, 28)}
 SKIN = (242, 201, 160)
@@ -183,6 +194,8 @@ class Ball:
         self.z = 0.0                      # Höhe über dem Boden (hoher Ball des Torwarts)
         self.vz = 0.0
         self.g = 0.0                      # Fallbeschleunigung dieses Flugs
+        self.prev = Vector2(self.pos)     # Ballposition im Schritt davor (ein schneller Schuss springt mehrere Pixel)
+        self.tested = set()               # Spieler, die diesen Schuss schon einmal abfälschen konnten
 
     @property
     def airborne(self):
@@ -231,7 +244,7 @@ class Match:
         along = fx * PITCH.w
         if not kickoff and not p.keeper:
             progress = (self.ball.pos.x - own_goal_x(p.team)) * d - PITCH.w / 2  # > 0: Ball in der gegnerischen Hälfte
-            along = clamp(along + 0.3 * progress, 22, PITCH.w - 30)
+            along = clamp(along + 0.45 * progress, 30, PITCH.w - 40)
         y = PITCH.top + fy * PITCH.h
         if not kickoff and not p.keeper:
             y += 0.3 * (self.ball.pos.y - y)  # die Mannschaft schiebt zur Ballseite
@@ -394,6 +407,7 @@ class Match:
         ball.curve_button = None
         ball.curve_time = CURVE_TIME
         ball.z = ball.vz = ball.g = 0.0
+        ball.tested = set()
         self.carrier = None
         p.no_pickup = KICK_COOLDOWN
         p.facing = d
@@ -461,9 +475,9 @@ class Match:
         if p.keeper:  # der Torwart bleibt in seinem Strafraum
             d = attack_dir(p.team)
             goal_x = own_goal_x(p.team)
-            low, high = sorted((goal_x + d * PLAYER_R, goal_x + d * 44))
+            low, high = sorted((goal_x + d * PLAYER_R, goal_x + d * BOX_DEPTH))
             pos.x = clamp(pos.x, low, high)
-            pos.y = clamp(pos.y, PITCH.centery - 50, PITCH.centery + 50)
+            pos.y = clamp(pos.y, PITCH.centery - BOX_HALF, PITCH.centery + BOX_HALF)
         return pos
 
     def separate_players(self):
@@ -504,6 +518,7 @@ class Match:
 
     def update_ball(self, dt, controls):
         ball = self.ball
+        ball.prev = Vector2(ball.pos)
         if self.carrier is not None:
             c = self.carrier
             ball.pos = self.clamp_to_pitch(c.pos + c.facing * CARRY_DIST, BALL_R)
@@ -571,11 +586,16 @@ class Match:
                     if ball.block_cd <= 0 and (ball.last_kicker is None or ball.last_kicker.team != p.team):
                         self.keeper_parry(p)
                         return
-                elif dist <= PICKUP_R:
-                    if ball.speed <= CLAIM_MAX_SPEED:
+                elif ball.speed <= CLAIM_MAX_SPEED:  # Pässe und langsame Bälle nimmt ein Feldspieler leicht an
+                    if dist <= PICKUP_R:
                         self.claim(p)
                         return
-                    if ball.block_cd <= 0 and (ball.last_kicker is None or ball.last_kicker.team != p.team):
+                elif (ball.block_cd <= 0 and p not in ball.tested and p is not ball.last_kicker
+                      and (ball.last_kicker is None or ball.last_kicker.team != p.team)
+                      and point_segment_distance(p.pos, ball.prev, ball.pos) <= SHOT_BLOCK_R):
+                    # Ein harter Schuss ist schwer zu stoppen: Er muss fast genau im Weg liegen, und auch dann klappt es nur manchmal.
+                    ball.tested.add(p)
+                    if self.rng.random() < SHOT_BLOCK_CHANCE:
                         ball.vel = ball.vel.rotate(self.rng.uniform(-70, 70)) * 0.35  # Schuss wird abgefälscht
                         ball.block_cd = 0.3
                         ball.last_kicker = p
@@ -696,14 +716,14 @@ class Match:
         d = attack_dir(p.team)
         c = carrier.pos
         if p.index == 4:      # Stürmer: vor den Ball, zur anderen Seite als der Ballführer
-            target = Vector2(c.x + d * 40, PITCH.centery + (PITCH.centery - c.y) * 0.6)
+            target = Vector2(c.x + d * 60, PITCH.centery + (PITCH.centery - c.y) * 0.6)
         elif p.index in (2, 3):  # Aussen: breit und etwas vor dem Ball
             lane = PITCH.top + (0.14 if p.index == 2 else 0.86) * PITCH.h
-            target = Vector2(c.x + d * 22, lane)
+            target = Vector2(c.x + d * 36, lane)
         elif p.index == 1:    # Mittelfeld: hinter dem Ball anbieten, ein Stück zur Mitte versetzt
-            target = Vector2(c.x - d * 26, c.y + (PITCH.centery - c.y) * 0.5 + (18 if c.y < PITCH.centery else -18))
+            target = Vector2(c.x - d * 40, c.y + (PITCH.centery - c.y) * 0.5 + (18 if c.y < PITCH.centery else -18))
         else:
-            target = home + Vector2(d * 20, 0)
+            target = home + Vector2(d * 30, 0)
         for t in self.players_of(p.team, field_only=True):  # nicht aufeinander stehen
             if t is p:
                 continue
@@ -889,6 +909,7 @@ class Input:
                 continue
         if move.length() > 1:
             move.scale_to_length(1)
+        move = Vector2(-move.y, move.x)  # das Feld ist um 90° gedreht: Stick nach oben = in Angriffsrichtung (+x)
         controls = Controls(move, self.shoot_pressed, self.pass_pressed, shoot_held, pass_held)
         self.shoot_pressed = self.pass_pressed = False
         return controls
@@ -927,13 +948,14 @@ class FussballApp:
         self.running = True
         self.accumulator = 0.0
         self.time = 0.0
-        self.pitch_surface = self.draw_pitch()
+        self.cam_x = float(PITCH.centerx)  # Feldposition (Längsrichtung), die in der Bildmitte liegt
 
     def new_match(self):
         self.match = Match(random.Random(self.seed))
         self.mode = 'play'
         self.paused = False
         self.accumulator = 0.0
+        self.cam_x = float(PITCH.centerx)
 
     # ---------------------------------------------------------------- Ablauf
 
@@ -965,6 +987,19 @@ class FussballApp:
             self.match.update(STEP, controls)
             controls = replace(controls, shoot_pressed=False, pass_pressed=False)
             self.accumulator -= STEP
+        self.update_camera(dt)
+
+    def update_camera(self, dt):
+        """Die Kamera folgt dem Ball (etwas voraus in seiner Flugrichtung) und bleibt im Feld samt Toren."""
+        match = self.match
+        lead = match.ball.vel.x * 0.3
+        if match.carrier is not None:
+            lead += match.carrier.vel.x * 0.5
+        target = match.ball.pos.x + clamp(lead, -60, 60)
+        low = PITCH.left - GOAL_DEPTH - 8 + VIEW_H / 2
+        high = PITCH.right + GOAL_DEPTH + 8 - VIEW_H / 2
+        rate = 12 if match.state == 'kickoff' else 5  # nach einem Tor springt die Kamera schnell zur Mitte
+        self.cam_x += (clamp(target, low, high) - self.cam_x) * min(1.0, rate * dt)
 
     def run(self):
         while self.running:
@@ -977,85 +1012,100 @@ class FussballApp:
 
     # ---------------------------------------------------------------- Zeichnen
 
+    # Das Feld ist um 90° gedreht: Spielfeld-y läuft nach rechts, Spielfeld-x nach oben (Blau greift nach oben an).
+
+    def sx(self, y):
+        return MARGIN_X + (y - PITCH.top)
+
+    def sy(self, x):
+        return VIEW_CY - (x - self.cam_x)
+
+    def to_screen(self, pos):
+        return round(self.sx(pos.y)), round(self.sy(pos.x))
+
+    def srect(self, x0, y0, x1, y1):
+        """Rechteck des Spielfelds (von x0,y0 bis x1,y1) auf der Zeichenfläche."""
+        left, right = sorted((round(self.sx(y0)), round(self.sx(y1))))
+        top, bottom = sorted((round(self.sy(x0)), round(self.sy(x1))))
+        return pygame.Rect(left, top, right - left, bottom - top)
+
     def draw_pitch(self):
-        """Das Spielfeld mit Rasenstreifen, Linien und Toren wird einmal gezeichnet."""
-        surface = pygame.Surface((W, H))
-        surface.fill(OUTSIDE)
-        for i, x in enumerate(range(PITCH.left, PITCH.right, 32)):
-            width = min(32, PITCH.right - x)
-            surface.fill(GRASS_DARK if i % 2 else GRASS_LIGHT, (x, PITCH.top, width, PITCH.h))
-        pygame.draw.rect(surface, LINE, PITCH, 1)
-        pygame.draw.line(surface, LINE, (PITCH.centerx, PITCH.top), (PITCH.centerx, PITCH.bottom - 1))
-        pygame.draw.circle(surface, LINE, PITCH.center, 26, 1)
-        surface.fill(LINE, (PITCH.centerx - 1, PITCH.centery - 1, 2, 2))
-        for side in (PITCH.left, PITCH.right - 1):
-            sign = 1 if side == PITCH.left else -1
-            for depth, height in ((44, 100), (16, 56)):  # Strafraum und Torraum
-                box = pygame.Rect(0, 0, depth, height)
-                box.centery = PITCH.centery
-                box.left = side if sign == 1 else side - depth + 1
-                pygame.draw.rect(surface, LINE, box, 1)
-            surface.fill(LINE, (side + sign * 32, PITCH.centery, 1, 1))  # Elfmeterpunkt
-        for left_side in (True, False):  # Tore mit Netz
-            x = PITCH.left - GOAL_DEPTH if left_side else PITCH.right
-            net = pygame.Rect(x, GOAL_TOP, GOAL_DEPTH, GOAL_W)
-            surface.fill((38, 70, 44), net)
+        """Der sichtbare Ausschnitt des Spielfelds mit Rasenstreifen, Linien und Toren."""
+        c = self.canvas
+        c.fill(OUTSIDE)
+        for i, x in enumerate(range(PITCH.left, PITCH.right, 40)):
+            c.fill(GRASS_DARK if i % 2 else GRASS_LIGHT, self.srect(x, PITCH.top, min(x + 40, PITCH.right), PITCH.bottom))
+        pygame.draw.rect(c, LINE, self.srect(PITCH.left, PITCH.top, PITCH.right, PITCH.bottom), 1)
+        mid = self.sy(PITCH.centerx)
+        pygame.draw.line(c, LINE, (self.sx(PITCH.top), mid), (self.sx(PITCH.bottom) - 1, mid))
+        center = (round(self.sx(PITCH.centery)), round(mid))
+        pygame.draw.circle(c, LINE, center, 32, 1)
+        c.fill(LINE, (center[0] - 1, center[1] - 1, 2, 2))
+        for left_side in (True, False):
+            sign = 1 if left_side else -1
+            goal_line = PITCH.left if left_side else PITCH.right
+            for depth, half in ((BOX_DEPTH, BOX_HALF), (18, 32)):  # Strafraum und Torraum
+                far = goal_line + sign * depth
+                pygame.draw.rect(c, LINE, self.srect(goal_line, PITCH.centery - half, far, PITCH.centery + half), 1)
+            spot = (round(self.sx(PITCH.centery)), round(self.sy(goal_line + sign * 36)))
+            c.fill(LINE, (spot[0], spot[1], 1, 1))  # Elfmeterpunkt
+            outer = goal_line - sign * GOAL_DEPTH
+            net = self.srect(outer, GOAL_TOP, goal_line, GOAL_BOTTOM)
+            c.fill((38, 70, 44), net)
             for ny in range(net.top, net.bottom, 2):
                 for nx in range(net.left + (ny // 2) % 2, net.right, 2):
-                    surface.set_at((nx, ny), (96, 128, 100))
-            pygame.draw.rect(surface, LINE, net, 1)
-            line_x = PITCH.left if left_side else PITCH.right - 2
-            surface.fill((250, 250, 250), (line_x, GOAL_TOP - 1, 2, 2))
-            surface.fill((250, 250, 250), (line_x, GOAL_BOTTOM - 1, 2, 2))
-        return surface
+                    c.set_at((nx, ny), (96, 128, 100))
+            pygame.draw.rect(c, LINE, net, 1)
+            for post_y in (GOAL_TOP, GOAL_BOTTOM):
+                c.fill((250, 250, 250), (round(self.sx(post_y)) - 1, round(self.sy(goal_line)) - 1, 2, 2))
 
     def draw_player(self, p):
-        cx, cy = int(p.pos.x), int(p.pos.y)
+        cx, cy = self.to_screen(p.pos)
+        facing = Vector2(p.facing.y, -p.facing.x)  # Blickrichtung auf dem Bildschirm
         colors = KEEPER_COLORS if p.keeper else TEAM_COLORS
         shirt = colors[p.team]
         dark = tuple(max(0, c - 70) for c in shirt)
         pygame.draw.circle(self.canvas, (25, 70, 30), (cx + 1, cy + 2), 4)  # Schatten
         pygame.draw.circle(self.canvas, dark, (cx, cy), 4)
         pygame.draw.circle(self.canvas, shirt, (cx, cy), 3)
-        hx, hy = round(p.facing.x * 2), round(p.facing.y * 2)
+        hx, hy = round(facing.x * 2), round(facing.y * 2)
         self.canvas.fill(SKIN, (cx - 1 + hx, cy - 1 + hy, 3, 3))
         moving = p.vel.length() > 8
         if moving and int(self.time * 10) % 2:  # Füsse wechseln beim Laufen
-            self.canvas.set_at((cx - 2 - round(p.facing.x * 2), cy + 3), (30, 30, 30))
+            self.canvas.set_at((cx - 2 - round(facing.x * 2), cy + 3), (30, 30, 30))
         elif moving:
-            self.canvas.set_at((cx + 2 - round(p.facing.x * 2), cy + 3), (30, 30, 30))
+            self.canvas.set_at((cx + 2 - round(facing.x * 2), cy + 3), (30, 30, 30))
 
     def draw_world(self):
         match = self.match
-        self.canvas.blit(self.pitch_surface, (0, 0))
-        for p in sorted(match.players, key=lambda q: q.pos.y):  # weiter unten steht weiter vorne
+        self.draw_pitch()
+        for p in sorted(match.players, key=lambda q: self.sy(q.pos.x)):  # weiter unten im Bild steht weiter vorne
             self.draw_player(p)
         ball = match.ball
-        bx, by = int(ball.pos.x), int(ball.pos.y)
+        bx, by = self.to_screen(ball.pos)
         height = int(ball.z)
         pygame.draw.circle(self.canvas, (25, 70, 30), (bx + 1, by + 2), 2)  # Schatten bleibt am Boden
         pygame.draw.circle(self.canvas, (250, 250, 250), (bx, by - height), 3 if height > 10 else 2)
         self.canvas.set_at((bx, by - height), (40, 40, 40))
         target = match.aim_target()
         if target is not None:  # Zielhilfe beim Aufladen des Abschlags: Linie und Kreuz an der Landestelle
-            start = match.carrier.pos
-            steps = max(1, int((target - start).length() // 6))
+            start = Vector2(self.to_screen(match.carrier.pos))
+            end = Vector2(self.to_screen(target))
+            steps = max(1, int((end - start).length() // 6))
             for i in range(1, steps):
-                point = start + (target - start) * (i / steps)
+                point = start + (end - start) * (i / steps)
                 self.canvas.set_at((int(point.x), int(point.y)), (255, 235, 120))
-            tx, ty = int(target.x), int(target.y)
+            tx, ty = int(end.x), int(end.y)
             pygame.draw.line(self.canvas, (255, 235, 120), (tx - 3, ty - 3), (tx + 3, ty + 3))
             pygame.draw.line(self.canvas, (255, 235, 120), (tx - 3, ty + 3), (tx + 3, ty - 3))
         if match.controlled is not None and match.state != 'over':  # Markierung über deinem Spieler
-            c = match.controlled
-            bob = int(math.sin(self.time * 8) * 1.5)
-            x, y = int(c.pos.x), int(c.pos.y) - 11 + bob
+            x, y = self.to_screen(match.controlled.pos)
+            y += -11 + int(math.sin(self.time * 8) * 1.5)
             pygame.draw.polygon(self.canvas, (20, 20, 20), [(x - 4, y - 1), (x + 4, y - 1), (x, y + 5)])
             pygame.draw.polygon(self.canvas, (255, 255, 255), [(x - 3, y), (x + 3, y), (x, y + 4)])
         if match.carrier is not None and match.carrier.keeper and match.state == 'play':  # Zone, die die Gegner freihalten
-            c = match.carrier
-            pygame.draw.circle(self.canvas, (150, 200, 150), (int(c.pos.x), int(c.pos.y)), int(KEEPER_SPACE), 1)
-        pygame.draw.rect(self.canvas, HUD_BG, (0, 0, W, PITCH.top - 2))
+            pygame.draw.circle(self.canvas, (150, 200, 150), self.to_screen(match.carrier.pos), int(KEEPER_SPACE), 1)
+        pygame.draw.rect(self.canvas, HUD_BG, (0, 0, W, HUD_H))
 
     def text(self, font, message, center, color=(255, 255, 255), shadow=True):
         image = font.render(message, True, color)
@@ -1074,30 +1124,33 @@ class FussballApp:
         pygame.display.flip()
 
     def draw_menu(self):
-        self.canvas.blit(self.pitch_surface, (0, 0))
+        self.draw_pitch()
         pygame.transform.scale(self.canvas, self.window.get_size(), self.window)
         shade = pygame.Surface(self.window.get_size(), pygame.SRCALPHA)
         shade.fill((0, 0, 0, 150))
         self.window.blit(shade, (0, 0))
-        self.text(self.font_big, 'FUSSBALL', (W / 2, 56), (250, 220, 60))
-        lines = ['Du bist Blau und spielst nach rechts, 5 gegen 5, drei Minuten.',
-                 'Laufen: Pfeile oder WASD / Stick        Schuss: X, J oder Leertaste',
-                 'Der Stick bestimmt die Richtung. Kurve: Knopf nach dem Schuss halten und seitlich lenken',
-                 'Pass: C oder K        Torwart: Schuss halten = weiter, Stick = Richtung, loslassen = hoher Ball',
-                 'Wer den Ball hat, ist etwas langsamer.  P: Pause   Esc: Ende']
+        self.text(self.font_big, 'FUSSBALL', (W / 2, 66), (250, 220, 60))
+        lines = ['Du bist Blau und spielst nach oben, 5 gegen 5.',
+                 'Laufen: Pfeile oder WASD / Stick',
+                 'Schuss: X, J oder Leertaste (Stick = Richtung)',
+                 'Kurve: Knopf nach dem Schuss halten, seitlich lenken',
+                 'Pass: C oder K',
+                 'Torwart: Schuss halten = weiter, loslassen = hoher Ball',
+                 'Wer den Ball hat, ist etwas langsamer.',
+                 'P: Pause   Esc: Ende']
         for i, line in enumerate(lines):
-            self.text(self.font_small, line, (W / 2, 92 + i * 13))
+            self.text(self.font_small, line, (W / 2, 104 + i * 14))
         if int(self.time * 2) % 2 == 0:
-            self.text(self.font, 'Enter oder ein Gamepad-Knopf: Anpfiff', (W / 2, 170), (250, 220, 60))
+            self.text(self.font, 'Enter oder Gamepad-Knopf: Anpfiff', (W / 2, 238), (250, 220, 60))
 
     def draw_hud(self):
         match = self.match
         self.text(self.font, f'BLAU {match.score[BLUE]} : {match.score[RED]} ROT', (W / 2, 11))
-        self.text(self.font, match.clock_text(), (36, 11))
+        self.text(self.font, match.clock_text(), (28, 11))
         if self.paused:
             self.text(self.font_big, 'PAUSE', (W / 2, H / 2))
         elif match.state == 'kickoff':
-            self.text(self.font_big, 'ANSTOSS', (W / 2, 52))
+            self.text(self.font_big, 'ANSTOSS', (W / 2, HUD_H + 30))
         elif match.state == 'goal':
             who = 'BLAU' if match.last_scorer == BLUE else 'ROT'
             self.text(self.font_big, f'TOR für {who}!', (W / 2, H / 2 - 8), (250, 220, 60))

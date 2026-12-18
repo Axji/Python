@@ -37,8 +37,9 @@ Branches (`master`, `cleanup/review-fixes`, `beautify-fitnesspark-script`) wurde
 gab es danach keinen Treffer mehr.
 **Restrisiko:** Die alten Commits sind auf GitHub über die Pull-Request-Refs (`refs/pull/1/head`, `refs/pull/2/head`) und per
 SHA noch abrufbar. Das lässt sich nur über den GitHub Support entfernen. Andere Klone und Forks haben noch die alte
-Historie. Ein Backup mit dem alten Stand liegt unter `C:\dev\Phyton_backup_vor_historie.git`.
-**Status:** Offen (siehe unten).
+Historie. Das Backup mit dem alten Stand (`C:\dev\Phyton_backup_vor_historie.git`) hat der Besitzer gelöscht.
+**Status:** Erledigt (2026-12-19). Die Anfrage an den GitHub Support entfällt: Das Passwort wird nicht mehr verwendet, und die
+Datenbank gibt es nicht mehr. In den noch abrufbaren alten Pull-Request-Refs steht nur der Platzhalter `XXX`.
 
 ### A3 – Nur Quellcode versionieren (2026-09-30, PR #2)
 **Entscheidung:** `venv/`, `.idea/`, `.vs/` und `__pycache__/` gehören nicht ins Repository. Die Abhängigkeiten stehen
@@ -263,9 +264,7 @@ Paket, das nur dafür installiert wurde.
 
 ## Offene Punkte
 
-| Punkt | Was fehlt | Von |
-|---|---|---|
-| Alte Commits auf GitHub | Beim GitHub Support das Löschen der gecachten Commits und der Pull-Request-Refs beantragen (A2) | Besitzer |
+Zurzeit gibt es keine offenen Punkte.
 
 ---
 

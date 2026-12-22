@@ -22,6 +22,8 @@ from ParameterNames import parameter_name
 from SqlLiteWD import SqlLiteWD
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(BASE_DIR))
+from kontakt import user_agent  # noqa: E402
 
 # Konfiguration aus config.ini neben diesem Skript lesen
 config = configparser.ConfigParser()
@@ -61,7 +63,7 @@ def http_get(url):
     """
     req = urllib.request.Request(url)
     # Eigener User-Agent, damit der Server den Zugriff zuordnen kann
-    req.add_header('User-Agent', 'weather-downloader/1.0 (Contact: axel.zenklusen@gmail.com)')
+    req.add_header('User-Agent', user_agent('weather-downloader/1.0'))
     for attempt in range(1, REQUEST_ATTEMPTS + 1):
         try:
             with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT, context=SSL_CONTEXT) as response:

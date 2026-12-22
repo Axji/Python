@@ -88,5 +88,8 @@ withings/token.json
 .nas_abgleich.json
 .lauf.lock
 
+# Kontaktadresse für Abrufe (Vorlage: kontakt.ini.beispiel)
+kontakt.ini
+
 # Logs von Nachlade-Läufen (lokal)
 logs/

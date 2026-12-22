@@ -40,6 +40,8 @@ SHA noch abrufbar. Das lässt sich nur über den GitHub Support entfernen. Ander
 Historie. Das Backup mit dem alten Stand (`C:\dev\Phyton_backup_vor_historie.git`) hat der Besitzer gelöscht.
 **Status:** Erledigt (2026-12-19). Die Anfrage an den GitHub Support entfällt: Das Passwort wird nicht mehr verwendet, und die
 Datenbank gibt es nicht mehr. In den noch abrufbaren alten Pull-Request-Refs steht nur der Platzhalter `XXX`.
+**Berichtigt durch A7 (2026-12-22):** Entfernt war nur das MariaDB-Passwort. Das alte Azure-SQL-Passwort stand weiterhin in der
+Historie und ist auch über die alten Pull-Request-Refs noch lesbar.
 
 ### A3 – Nur Quellcode versionieren (2026-09-30, PR #2)
 **Entscheidung:** `venv/`, `.idea/`, `.vs/` und `__pycache__/` gehören nicht ins Repository. Die Abhängigkeiten stehen
@@ -48,11 +50,34 @@ in `requirements.txt`.
 portabel. Die `.pyc`-Dateien stammten von Python 3.4.
 **Folge:** Nach jedem frischen Klon wird die `venv` mit `pip install -r requirements.txt` neu aufgebaut.
 
-### A4 – Eigene Daten bleiben lokal (2026-10-01, PR #6, später 675b1c1)
+### A4 – Eigene Daten bleiben lokal (2026-10-01, PR #6, später 0f1092e)
 **Entscheidung:** `data/` (CSV-Sicherungen und Datenbank) und `CarRace/brains/` (gelernte Netze) stehen in der
 `.gitignore`. Die Beispiel-CSV wurde aus dem Repository entfernt.
 **Grund:** Die Commit-Meldungen sagen nur „nur lokal". Vermutlich sind Messdaten und Trainingsstände persönlich und gross
 (bitte bestätigen oder ergänzen).
+
+### A5 – Kontaktadresse in `kontakt.ini` statt im Code (2026-12-22)
+**Entscheidung:** Die E-Mail-Adresse für die Abrufe von Wetter- und Stromdaten steht in `kontakt.ini`. Die Datei liegt nur lokal,
+im Repository gibt es die Vorlage `kontakt.ini.beispiel`.
+**Grund:** Die Adresse stand im öffentlichen Code und soll dort nicht mehr sichtbar sein.
+**Folge:** Ohne `kontakt.ini` laufen die Abrufe ohne Kontaktangabe. In alten Commits ist die Adresse weiterhin zu finden.
+
+### A6 – Secret Scanning, Push Protection und Dependabot aktiv (2026-12-22)
+**Entscheidung:** Auf GitHub sind Secret Scanning mit Push Protection sowie Dependabot-Warnungen und -Sicherheitsupdates eingeschaltet.
+**Grund:** Das Repository ist öffentlich. GitHub soll bekannte Token-Arten schon beim Push abfangen und unsichere Pakete melden.
+**Folge:** Dependabot kann selbst Pull Requests mit Sicherheitsupdates eröffnen. Gewöhnliche Passwörter erkennt das Scanning nicht zuverlässig.
+
+### A7 – Historie ein zweites Mal bereinigt (2026-12-22)
+**Entscheidung:** Das alte Azure-SQL-Passwort ist in allen Commits durch `***REMOVED***` ersetzt. Bei acht Commits (2021 bis 2023) stand
+statt einer E-Mail-Adresse ein anderer Text als Autor, dort steht jetzt die GitHub-Noreply-Adresse des Besitzers. `main` und der Tag
+`v1.0.0` wurden per Force-Push ersetzt.
+**Grund:** Ausdrücklicher Wunsch des Besitzers, das Repository ist öffentlich.
+**Prüfung:** Es sind weiterhin 147 Commits mit gleichem Datum und Titel. Geändert hat sich nur `Weather/AzureMsSql.py` in 14 alten
+Commits, der aktuelle Dateistand ist identisch.
+**Folge:** Fast alle Commits haben neue Kurzhashes, die Verweise in dieser Datei sind angepasst. Andere Klone müssen neu aufgesetzt
+werden, sonst kann ein Push die alte Historie zurückbringen.
+**Restrisiko:** Die alten Commits sind auf GitHub per SHA und über die Pull-Request-Refs noch abrufbar. Das kann nur der GitHub Support
+entfernen.
 
 ---
 
@@ -100,7 +125,7 @@ lässt sich nur mit den ursprünglichen CSV-Dateien erkennen.
 grösser als 0 war. Monate mit weniger als 10 und Wochen mit weniger als 5 Tagen Daten werden weggelassen.
 **Nachteil:** Offline funktioniert die Seite nicht.
 
-### B7 – Tippfehler im Dateinamen korrigiert (2026-10-01, a093a9d)
+### B7 – Tippfehler im Dateinamen korrigiert (2026-10-01, 03b24fb)
 **Entscheidung:** `Fitnespark_Belegung_…csv` heisst jetzt `Fitnesspark_Belegung_…csv`.
 **Folge:** Import und Auswertung lesen alle `*.csv` im Ordner `data`, alte und neue Dateinamen funktionieren also beide.
 
@@ -122,7 +147,7 @@ Fehler) und eine lernende (`neural_ai.py`, `train_neural.py`).
 **Grund:** Die regelbasierte KI liefert sofort Gegner mit unterschiedlichem Fahrstil. Die lernende zeigt, wie ein Netz
 fahren lernt, und tritt im Spiel als weiteres Auto an.
 
-### C2 – Lernen durch Auslese und Mutation (2026-10-02, c0181da)
+### C2 – Lernen durch Auslese und Mutation (2026-10-02, ff64c33)
 **Entscheidung:** Das Netz (5 Fühler + Tempo → Lenkung und Gas, 8 versteckte Neuronen) lernt durch Neuroevolution, nicht
 durch Rückwärtsrechnen. Die besten Netze bleiben, werden mutiert und ergänzt um zufällige Neulinge.
 **Grund:** Die Modul-Beschreibung nennt es ein „einfaches neuronales Netz" ohne Rückwärtsrechnen. Vermutlich war Einfachheit
@@ -130,7 +155,7 @@ ohne Zusatzbibliothek das Ziel (bitte bestätigen).
 **Folge:** Das Training ist zufallsabhängig. Startposition und -richtung werden leicht variiert, damit das Gelernte
 robuster ist.
 
-### C3 – Fahrphysik so abgestimmt, dass Tempo etwas kostet (2026-10-02, 94dfc06, 7eecc31, ea69388)
+### C3 – Fahrphysik so abgestimmt, dass Tempo etwas kostet (2026-10-02, 3ca2ed0, 3ac8319, cf3c5d4)
 **Entscheidung:** Ab 80 % des Höchsttempos nimmt die Beschleunigung ab (beim Höchsttempo noch 10 %). Lenken kostet Tempo,
 mit der Dauer am Stück immer mehr. Autos weit hinter dem Führenden bekommen einen Aufholbonus von bis zu 50 %.
 **Grund:** Laut den Kommentaren in `constant.py` soll der Höchstwert schwerer zu erreichen sein, und enge Kurven sollen
@@ -142,7 +167,7 @@ langsamer sein als weite. Der Aufholbonus soll Autos weit hinten wieder heranfü
 und das Training nutzen (`track_map.py`).
 **Grund (laut Modul-Beschreibung):** Fühler und Rennbewertung sind deutlich schneller als mit `Surface.get_at()`.
 
-### C5 – KI zurücksetzen sichert, statt zu löschen (2026-10-02, e008ffd)
+### C5 – KI zurücksetzen sichert, statt zu löschen (2026-10-02, a02eba2)
 **Entscheidung:** `--reset` und `--fresh` kopieren das alte Netz mit Zeitstempel nach `brains/`, bevor sie es ersetzen.
 **Grund:** Vermutlich soll ein Training nicht durch eine Fehleingabe verloren gehen (bitte bestätigen).
 
@@ -213,7 +238,7 @@ und numpy brauchen mindestens Python 3.11 bzw. 3.12. Alle Pakete installieren si
 Konflikte.
 **Status:** Abgelöst durch E7: Das Projekt läuft seit Dezember 2026 mit Python 3.14.
 
-### E2 – VS Code mit Ruff (2026-10-03, a3a2abf)
+### E2 – VS Code mit Ruff (2026-10-03, b42f0db)
 **Entscheidung:** Editor ist VS Code mit den Erweiterungen Python, Pylance, Ruff und Jupyter. Die Einstellungen liegen in
 `.vscode/` im Repository und zeigen auf die `venv`. Ruff formatiert beim Speichern und sortiert die Imports.
 **Grund:** VS Code war schon installiert, ein zweiter Editor bringt wenig. PyCharm Community bleibt eine gleichwertige

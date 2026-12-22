@@ -1,0 +1,4 @@
+# Kopieren nach kontakt.ini und ausfüllen. kontakt.ini ist in .gitignore und darf nie ins Repo.
+# Die Adresse wird bei den Abrufen der Wetter- und Stromdaten mitgeschickt. Leer lassen = ohne Kontaktangabe.
+[kontakt]
+email =

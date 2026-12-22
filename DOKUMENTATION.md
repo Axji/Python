@@ -339,7 +339,11 @@ Monaten, provisorische Monate sind im Monatsdiagramm blasser. Tests: `tests/test
 Zugangsdaten stehen **nie** im Code und nie im Repository. Zurzeit braucht kein Skript Zugangsdaten (die Azure-SQL-Anbindung wurde
 entfernt, siehe E8). Käme wieder eines dazu, werden sie aus Umgebungsvariablen oder einer `.env` gelesen, die nicht ins Repository gehört.
 
-Nicht im Repository (stehen in `.gitignore`): `venv/`, `.idea/`, `.vs/`, `__pycache__/`, `.env`, `*.db`, `data/` und
+**Kontaktadresse (`kontakt.ini`):** `GetWeatherData.py` und `swiss_electricity.py` schicken bei jedem Abruf eine Kontaktadresse
+mit, wenn eine hinterlegt ist. `kontakt.py` liest sie aus `kontakt.ini` im Hauptordner. Einrichten: `kontakt.ini.beispiel` nach
+`kontakt.ini` kopieren und `email` ausfüllen. Ohne die Datei laufen die Abrufe ohne Kontaktangabe.
+
+Nicht im Repository (stehen in `.gitignore`): `kontakt.ini`, `venv/`, `.idea/`, `.vs/`, `__pycache__/`, `.env`, `*.db`, `data/` und
 `CarRace/brains/`, `Weather/daten/` und `electricity/daten/`.
 
 ---
@@ -360,4 +364,4 @@ Nicht im Repository (stehen in `.gitignore`): `venv/`, `.idea/`, `.vs/`, `__pyca
 - Die Abrufe der Fitnesspark-Website und von MeteoSchweiz hängen von deren Adressen ab. Ändern sich diese, brechen die
   Skripte ab. Die MeteoSchweiz-Adresse in `config.ini` verwendet `http` und sollte geprüft werden.
 - Die Auswertung der Fitnesspark-Daten lädt Plotly aus dem Internet und ist offline nicht nutzbar.
-- Automatische Tests gibt es für `sort.py`, `global_lib.py`, `game_of_life.py`, `fussball.py`, `jumprun1/` und `electricity/` (Ordner `tests/`). Die Skripte für Fitnesspark und Wetter sind nur von Hand geprüft.
+- Automatische Tests gibt es für `sort.py`, `global_lib.py`, `game_of_life.py`, `fussball.py`, `jumprun1/`, `electricity/` und `kontakt.py` (Ordner `tests/`). Die Skripte für Fitnesspark und Wetter sind nur von Hand geprüft.

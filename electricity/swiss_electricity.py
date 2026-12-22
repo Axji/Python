@@ -37,6 +37,9 @@ import urllib.error
 import urllib.request
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(BASE_DIR))
+from kontakt import user_agent  # noqa: E402
+
 DATA_DIR = os.path.join(BASE_DIR, 'daten')
 CSV_PREFIX = 'elektrizitaetsbilanz_monatswerte_'
 DB_NAME = 'electricity.db'
@@ -90,7 +93,7 @@ def fetch_csv(url=SOURCE_URL):
     """Lädt die CSV-Datei herunter und gibt sie als Text zurück. Bei einem Verbindungsfehler wird bis zu REQUEST_ATTEMPTS-mal versucht."""
     req = urllib.request.Request(url)
     # Eigener User-Agent, damit der Server den Zugriff zuordnen kann
-    req.add_header('User-Agent', 'electricity-downloader/1.0 (Contact: axel.zenklusen@gmail.com)')
+    req.add_header('User-Agent', user_agent('electricity-downloader/1.0'))
     # Der Server bricht gelegentlich einzelne TLS-Verbindungen ab (EOF/Timeout): neu versuchen, mit wachsender Pause
     # und abwechselnd mit den beiden TLS-Einstellungen
     contexts = [SSL_CONTEXT, ssl.create_default_context()]

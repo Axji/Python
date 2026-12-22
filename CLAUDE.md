@@ -1,0 +1,5 @@
+- Run `ruff check .` and `pytest` to check changes before finishing. On Windows, `pytest` stops while collecting `tests/test_persoenliche_daten.py` because `fcntl` exists only on Linux; run `pytest --ignore=tests/test_persoenliche_daten.py` there and leave that file to CI.
+- Run `swiss_electricity.py` first to create the database; `electricity_report.py` only reads it.
+- In `ENTSCHEIDUNGEN.md`, add new entries at the end of the matching group with the next number; mark outdated entries "Ersetzt durch …" instead of deleting them.
+- Keep the Garmin tokens in `garmin/.tokens/` and never add them to the repository.
+- Do not change the CSV backups; only clean the database.
